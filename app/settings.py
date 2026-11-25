@@ -33,6 +33,14 @@ class Settings:
     def operator_address(self):
         return self.get("OPERATOR_ADDRESS").strip() or "[operator address pending]"
 
+    @property
+    def google_client_id(self):
+        return self.get("GOOGLE_CLIENT_ID")
+
+    @property
+    def google_client_secret(self):
+        return self.get("GOOGLE_CLIENT_SECRET")
+
 
 def load(path=".env"):
     values = {}

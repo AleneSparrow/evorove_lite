@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import httpx
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from app import settings as app_settings
 
@@ -36,7 +37,7 @@ def configured(settings=None):
 
 
 def connected(biz):
-    return bool(biz and biz['calendar_connected'] and biz['google_refresh_token_enc'])
+    return bool(biz and biz.get('calendar_connected'))
 
 
 def _tz(name):
@@ -163,8 +164,14 @@ def open_slots(biz, busy=(), now=None, count=8, buyer_tz=None):
     return slots
 
 
+def _clock(dt):
+    hour = dt.hour % 12 or 12
+    return f'{hour}:{dt.strftime("%M")} {"AM" if dt.hour < 12 else "PM"}'
+
+
 def _label(start, end, tz):
-    return f'{start.strftime("%a %-d %b, %-I:%M %p").replace(" 0", " ")}–{end.strftime("%-I:%M %p")} {start.tzname() or tz.key}'
+    abbrev = start.tzname() or tz.key
+    return f'{start.strftime("%a")} {start.day} {start.strftime("%b")}, {_clock(start)}–{_clock(end)} {abbrev}'
 
 
 def _slot_token(start, end):
@@ -226,19 +233,24 @@ def book(db, biz, person, token, settings=None, client=None, now=None):
     event = create_event(db, biz, person, start, end, settings=settings, client=client)
     meeting_id = str(uuid.uuid4())
     created = datetime.now(timezone.utc).isoformat()
+    guest_tz = (person or {}).get('timezone') or biz['calendar_timezone'] or 'UTC'
+    meet_link = event.get('hangoutLink')
+    location = biz.get('calendar_location') if _meeting_kind(biz) == 'in_person' else None
     db.execute(
-        '''INSERT INTO meetings (id, business_id, person_id, status, created_at, starts_at, ends_at, google_event_id, meet_link)
-           VALUES (?,?,?,?,?,?,?,?,?)''',
+        '''INSERT INTO meetings (id, business_id, person_id, status, created_at, starts_at, ends_at,
+           timezone, google_event_id, meet_link, location) VALUES (?,?,?,?,?,?,?,?,?,?,?)''',
         (meeting_id, biz['id'], person['id'], 'booked', created,
          start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat(),
-         event.get('id'), event.get('hangoutLink') or event.get('htmlLink')))
+         guest_tz, event.get('id'), meet_link, location))
     db.commit()
     return {
         'id': meeting_id,
         'starts_at': start.astimezone(timezone.utc).isoformat(),
         'ends_at': end.astimezone(timezone.utc).isoformat(),
+        'timezone': guest_tz,
         'google_event_id': event.get('id'),
-        'meet_link': event.get('hangoutLink') or event.get('htmlLink'),
+        'meet_link': meet_link,
+        'location': location,
         'event': event,
     }
 
@@ -464,10 +476,13 @@ def create_event(db, biz, person, start, end, settings=None, client=None):
 
 
 def save_prefs(db, biz, form):
-    days = form.getlist('work_days') if hasattr(form, 'getlist') else (form.get('work_days') or [])
-    if isinstance(days, str):
-        days = [days]
-    work_days = ','.join(d for d in days if str(d).isdigit() and 0 <= int(d) <= 6) or '0,1,2,3,4'
+    days = [str(i) for i in range(7) if form.get(f'day_{i}')]
+    if not days:
+        raw = form.getlist('work_days') if hasattr(form, 'getlist') else (form.get('work_days') or [])
+        if isinstance(raw, str):
+            raw = [raw]
+        days = [d for d in raw if str(d).isdigit() and 0 <= int(d) <= 6]
+    work_days = ','.join(days) or '0,1,2,3,4'
     duration = int(form.get('duration_min') or 30)
     if duration not in DURATIONS:
         duration = 30
@@ -494,3 +509,52 @@ def save_prefs(db, biz, form):
          duration, buffer_min, tz_name, kind, (form.get('location') or '').strip() or None,
          calendar_id, form.get('calendar_summary') or None, biz['id']))
     db.commit()
+
+
+def load_business(db, business_id):
+    row = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def book_link(settings, business_id, person_id, slot_token):
+    token = URLSafeTimedSerializer(settings.secret, salt='calendar-book').dumps(
+        [business_id, person_id, slot_token])
+    return f'{settings.base_url}/book/{token}'
+
+
+def load_book_token(settings, token, max_age=14 * 24 * 3600):
+    try:
+        business_id, person_id, slot_token = URLSafeTimedSerializer(
+            settings.secret, salt='calendar-book').loads(token, max_age=max_age)
+    except (BadSignature, ValueError, TypeError) as exc:
+        raise ValueError('invalid book token') from exc
+    return business_id, person_id, slot_token
+
+
+def oauth_state(settings, business_id):
+    return URLSafeTimedSerializer(settings.secret, salt='calendar-oauth').dumps(business_id)
+
+
+def load_oauth_state(settings, state, max_age=600):
+    return URLSafeTimedSerializer(settings.secret, salt='calendar-oauth').loads(state, max_age=max_age)
+
+
+def settings_view(db, biz, settings):
+    notice = None
+    calendars = []
+    if configured(settings) and connected(biz):
+        try:
+            full = load_business(db, biz['id'])
+            calendars = list_calendars(db, full, settings=settings)
+        except Disconnected:
+            notice = 'Calendar disconnected'
+            biz = {**dict(biz), 'calendar_connected': 0}
+    days = set((biz.get('calendar_work_days') or '0,1,2,3,4').split(','))
+    return {
+        'google_configured': configured(settings),
+        'calendars': calendars,
+        'calendar_notice': notice,
+        'work_days': days,
+        'weekdays': list(enumerate(WEEKDAYS)),
+        'business': {key: value for key, value in dict(biz).items() if not key.endswith('_enc')},
+    }

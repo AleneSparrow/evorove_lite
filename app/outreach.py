@@ -24,9 +24,9 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, guards
+from . import billing, calendar, guards
 from .db import ROOT, connect, now
-from .llm import ask
+from .llm import ask, ready
 from .settings import decrypt_password, load
 
 SMTP_TIMEOUT = 15
@@ -85,10 +85,13 @@ HOSTILE = re.compile(r'\b(spam|scam|report (you|this)|fcc|ftc|attorney|lawyer|su
 GREET, ASK_DISCOVERY, CONFIRM_NEED, PRESENT_VALUE = 'greet', 'ask_discovery', 'confirm_need', 'present_value'
 DIAGNOSE_OBJECTION, ANSWER_OBJECTION = 'diagnose_objection', 'answer_objection'
 OFFER, NURTURE, END_CONTACT, HANDOFF = 'offer', 'nurture', 'end_contact', 'handoff'
+BOOK_MEETING, MEETING_BOOKED = 'book_meeting', 'meeting_booked'
+WANTS_MEETING = re.compile(
+    r'\b(meet(ing)?|call|schedule|book (a )?time|calendar|zoom|google meet)\b', re.I)
 
 # A handoff's and a closing's exact wording are server-controlled, as in the old
 # validator: these two moves are never phrased by the model.
-VERBATIM_MOVES = frozenset({HANDOFF, END_CONTACT})
+VERBATIM_MOVES = frozenset({HANDOFF, END_CONTACT, MEETING_BOOKED})
 
 # One honest sentence per move. Used when the model is unavailable or writes
 # something the validator rejects -- never an improvised answer.
@@ -103,10 +106,12 @@ SAFE_FALLBACK = {
     END_CONTACT: 'Understood — I will leave it there. Thank you for the reply.',
     HANDOFF: 'Thanks for writing. This deserves a proper answer from a person rather than a quick one from me, '
              'so I am passing it on and someone will come back to you.',
+    BOOK_MEETING: 'Here are the next times that work. Reply with 1, 2 or 3, or open a link to confirm.',
+    MEETING_BOOKED: 'You are booked. A calendar invitation is on its way.',
 }
 
 ANALYSIS_FIELDS = {'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
-                   'ready': False, 'hostile': False, 'requires_human': False}
+                   'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False}
 ANALYSIS_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': sorted(ANALYSIS_FIELDS), 'properties': {
     name: {'type': 'boolean' if isinstance(default, bool) else 'string'}
     for name, default in ANALYSIS_FIELDS.items()}}
@@ -205,6 +210,9 @@ def decide(analysis, sent_moves, business):
         return ASK_DISCOVERY
     if CONFIRM_NEED not in sent_moves:
         return CONFIRM_NEED
+    if (calendar.connected(business) and BOOK_MEETING not in sent_moves
+            and analysis.get('wants_meeting')):
+        return BOOK_MEETING
     # One offer per person, ever. A second "I'm ready" does not get a second
     # link -- whatever they actually asked is answered above (objection,
     # missing discovery); anything left over is a plain, link-free check-in.
@@ -232,30 +240,56 @@ def validate(text, move, allowed_facts):
     return not problems, problems
 
 
-def compose_reply(business, person, inbound, analysis, move, *, llm=None):
+def compose_reply(business, person, inbound, analysis, move, *, llm=None, settings=None, google=None, now_utc=None):
     """Phrase the decided move, validate it, fall back when it does not pass."""
     if move in VERBATIM_MOVES:
-        return SAFE_FALLBACK[move] + '\n\n' + (business['sender_name'] or business['name'] or '').strip()
-    facts = business['offer_text'] or '' if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER} else ''
+        body = SAFE_FALLBACK[move]
+        return _sign(business, _with_slots(body, move, business, person, settings, google, now_utc))
+    facts = business['offer_text'] or '' if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER, BOOK_MEETING} else ''
     text = ''
-    try:
-        answer = (llm or ask)(
-            prompt('sales_reply.md'),
-            json.dumps({'APPROVED_MOVE': move, 'ALLOWED_FACTS': facts,
-                        'OBSERVED_PAIN': person['pain'], 'PROSPECT_NAME': usable_person_name(person['name']) or '',
-                        'SELLER': business['sender_name'] or business['name'],
-                        'ANALYSIS': analysis, 'CUSTOMER_CONTENT': inbound[:TEXT_LIMIT]},
-                       ensure_ascii=False),
-            schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
-        if isinstance(answer, dict):
-            text = str(answer.get('body') or '')
-    except Exception:
-        text = ''
+    if llm is not None or (settings and ready(settings, business['id'])):
+        try:
+            answer = (llm or ask)(
+                prompt('sales_reply.md'),
+                json.dumps({'APPROVED_MOVE': move, 'ALLOWED_FACTS': facts,
+                            'OBSERVED_PAIN': person['pain'], 'PROSPECT_NAME': usable_person_name(person['name']) or '',
+                            'SELLER': business['sender_name'] or business['name'],
+                            'ANALYSIS': analysis, 'CUSTOMER_CONTENT': inbound[:TEXT_LIMIT]},
+                           ensure_ascii=False),
+                schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
+            if isinstance(answer, dict):
+                text = str(answer.get('body') or '')
+        except Exception:
+            text = ''
     ok, _ = validate(text, move, facts)
     body = text.strip() if ok else SAFE_FALLBACK[move]
     if move == OFFER:
         body = body + '\n\n' + business['offer_text'].strip() + '\n\n' + billing.payment_link_for(business, person['id'])
+    body = _with_slots(body, move, business, person, settings, google, now_utc)
+    return _sign(business, body)
+
+
+def _sign(business, body):
     return body + '\n\n' + (business['sender_name'] or business['name'] or '').strip()
+
+
+def _with_slots(body, move, business, person, settings, google, now_utc):
+    if move != BOOK_MEETING or not settings:
+        return body
+    with connect(settings.db_path) as db:
+        full = calendar.load_business(db, business['id'])
+        try:
+            slots = calendar.offer_slots(db, full, person, settings=settings, client=google, now=now_utc)
+        except calendar.Disconnected:
+            return body + '\n\nCalendar disconnected. Write back and we will follow up.'
+    if slots is None:
+        return body + '\n\nCalendar disconnected. Write back and we will follow up.'
+    if not slots:
+        return body + '\n\nI do not have an open time in the next two weeks. Write back and I will check again.'
+    lines = []
+    for index, slot in enumerate(slots, 1):
+        lines.append(f'{index}. {slot["label"]}\n{calendar.book_link(settings, business["id"], person["id"], slot["token"])}')
+    return body + '\n\n' + '\n'.join(lines)
 
 
 # --- mail transports (injected in tests; no network there) ------------------
@@ -599,7 +633,7 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
     return True
 
 
-def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None):
+def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None, google=None):
     """Decide and try to send one reply to one already-stored inbound message.
     Returns True when it went out, False when a guard blocked it (left
     exactly as it was for the next poll's answer_pending_replies to retry)."""
@@ -607,31 +641,57 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
     with connect(settings.db_path) as db:
         sent_moves = {row[0] for row in db.execute(
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL", (person['id'],))}
+        full = calendar.load_business(db, business_id) or dict(business)
+        choice = calendar.parse_choice(text)
+        if choice:
+            offer = calendar.latest_offer(db, person['id'])
+            if offer and 1 <= choice <= len(offer['slots']):
+                try:
+                    booked = calendar.book(db, full, person, offer['slots'][choice - 1]['token'],
+                                           settings=settings, client=google, now=now_utc)
+                except calendar.Disconnected:
+                    booked = None
+                    move = BOOK_MEETING
+                else:
+                    move = MEETING_BOOKED if booked else BOOK_MEETING
+                analysis = dict(ANALYSIS_FIELDS)
+                return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+                                   analysis, move, send, llm, now_utc, google)
     analysis = dict(ANALYSIS_FIELDS)
-    try:
-        analysis = analysis_from((llm or ask)(
-            prompt('sales_analysis.md'),
-            json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
-                        'THREAD_SUBJECT': subject}, ensure_ascii=False),
-            schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
-    except Exception:
-        pass  # an unreadable analysis keeps discovery going; it never invents readiness
+    if llm is not None or ready(settings, business_id):
+        try:
+            analysis = analysis_from((llm or ask)(
+                prompt('sales_analysis.md'),
+                json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
+                            'THREAD_SUBJECT': subject}, ensure_ascii=False),
+                schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
+        except Exception:
+            pass  # an unreadable analysis keeps discovery going; it never invents readiness
+    if not analysis['wants_meeting'] and WANTS_MEETING.search(text or ''):
+        analysis['wants_meeting'] = True
     if analysis['hostile']:
         stop_contact(settings, business_id, person, 'hostile_reply')
         return True  # the thread is closed; there is nothing left to retry
-    move = decide(analysis, sent_moves, business)
+    move = decide(analysis, sent_moves, full)
+    return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+                       analysis, move, send, llm, now_utc, google)
+
+
+def _send_reply(settings, business, person, in_reply_to, references, subject, text,
+                analysis, move, send, llm, now_utc, google):
     moment = now_utc or datetime.now(timezone.utc)
-    allowed, reason = guards.can_send(business_id, person['email'], moment, settings=settings, kind='reply')
+    allowed, reason = guards.can_send(business['id'], person['email'], moment, settings=settings, kind='reply')
     if not allowed:
         with connect(settings.db_path) as db:
             db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
-                       (business_id, person['id'], 'reply_blocked', reason, now()))
+                       (business['id'], person['id'], 'reply_blocked', reason, now()))
         return False
     reply_subject = (subject or '').strip() or 'Your reply'
     if not reply_subject.casefold().startswith('re:'):
         reply_subject = 'Re: ' + reply_subject
     deliver(settings, business, person, reply_subject[:255],
-            compose_reply(business, person, text, analysis, move, llm=llm), move, send=send,
+            compose_reply(business, person, text, analysis, move, llm=llm, settings=settings,
+                          google=google, now_utc=moment), move, send=send,
             headers={'In-Reply-To': in_reply_to, 'References': references[-900:]}, now_utc=moment)
     return True
 
