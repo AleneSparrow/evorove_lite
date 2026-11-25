@@ -24,7 +24,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, guards
+from . import billing, gmail, guards
 from .db import ROOT, connect, now
 from .llm import ask
 from .settings import decrypt_password, load
@@ -349,17 +349,28 @@ def is_opt_out(text):
 # --- sending ----------------------------------------------------------------
 
 def mailbox(settings, business, protocol):
+    if protocol == 'gmail' or (protocol == 'smtp' and gmail.is_connected(business)):
+        return {'kind': 'gmail', 'address': gmail.from_address(business)}
     password = decrypt_password(settings, business[protocol + '_password_enc'])
     return {'host': business[protocol + '_host'], 'port': business[protocol + '_port'] or (587 if protocol == 'smtp' else 993),
-            'user': business[protocol + '_user'], 'password': password}
+            'user': business[protocol + '_user'], 'password': password, 'kind': protocol}
+
+
+def default_send(settings, business):
+    if gmail.is_connected(business):
+        def send(target, message):
+            return gmail.send_message(settings, business, message)
+        return send
+    return smtp_send
 
 
 def build_message(business, person, subject, body, headers):
     message = EmailMessage()
-    message['From'] = formataddr(((business['sender_name'] or business['name'] or '').strip(), business['smtp_user']))
+    address = gmail.from_address(business) or 'unknown@localhost'
+    message['From'] = formataddr(((business['sender_name'] or business['name'] or '').strip(), address))
     message['To'] = person['email']
     message['Subject'] = subject
-    message['Message-ID'] = make_msgid(domain=business['smtp_user'].rsplit('@', 1)[-1])
+    message['Message-ID'] = make_msgid(domain=address.rsplit('@', 1)[-1])
     for name, value in headers.items():
         message[name] = value
     message.set_content(body)
@@ -392,13 +403,15 @@ def reserve_send(settings, business, moment):
         return reservation
 
 
-def deliver(settings, business, person, subject, body, move, *, send, headers=None, now_utc=None):
+def deliver(settings, business, person, subject, body, move, *, send, headers=None, now_utc=None, thread_id=None):
     """Send one letter and record it, or record why it did not go. Returns the
     stored message id, or None when SMTP refused."""
     person_id, address = person['id'], person['email']
     full = body + guards.footer(business['id'], person_id, settings=settings)
     message = build_message(business, person, subject, full,
                             {**guards.unsubscribe_headers(settings, business['id'], person_id), **(headers or {})})
+    if thread_id:
+        message._gmail_thread_id = thread_id
     moment = now_utc or datetime.now(timezone.utc)
     reservation = None
     if move == GREET:
@@ -423,7 +436,10 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
         # quietly suppress everyone it happened to interrupt.
         mailbox_fault = (smtplib.SMTPAuthenticationError, smtplib.SMTPConnectError,
                          smtplib.SMTPHeloError, smtplib.SMTPServerDisconnected)
-        if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        if isinstance(exc, gmail.GmailAuthError):
+            event = 'smtp_error'
+            gmail.mark_reconnect_needed(settings, business)
+        elif isinstance(exc, smtplib.SMTPRecipientsRefused):
             event = 'bounce'
         elif isinstance(exc, mailbox_fault):
             event = 'smtp_error'
@@ -444,10 +460,10 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
         if move == GREET:
             db.execute('UPDATE businesses SET mailbox_first_sent_at=COALESCE(mailbox_first_sent_at,?) WHERE id=? AND mailbox_generation=?',
                        (moment.isoformat(), business['id'], business['mailbox_generation']))
-        db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,in_reply_to,move,created_at)'
-                   " VALUES (?,?,'out',?,?,?,?,?,?)",
+        db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,in_reply_to,move,gmail_thread_id,created_at)'
+                   " VALUES (?,?,'out',?,?,?,?,?,?,?)",
                    (message_id, person_id, subject, full, message['Message-ID'],
-                    (headers or {}).get('In-Reply-To'), move, now()))
+                    (headers or {}).get('In-Reply-To'), move, getattr(message, '_gmail_thread_id', None), now()))
         if stage:
             db.execute('UPDATE people SET stage=?,last_move=?,updated_at=? WHERE id=?',
                        (stage, move, now(), person_id))
@@ -459,7 +475,6 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
 def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=None) -> int:
     """One pain-first letter to every cold person we have not written to yet."""
     settings = settings_or_default(settings)
-    send = send or smtp_send
     moment = now_utc or datetime.now(timezone.utc)
     with connect(settings.db_path) as db:
         business = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
@@ -469,6 +484,7 @@ def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=No
         people = [dict(row) for row in db.execute(
             "SELECT * FROM people WHERE business_id=? AND stage='cold' AND id NOT IN "
             "(SELECT person_id FROM messages WHERE direction='out') ORDER BY created_at,id", (business_id,))]
+    send = send or default_send(settings, business)
     sent = 0
     for person in people:
         if not (person['email'] or '').strip():
@@ -510,6 +526,13 @@ def write_cursor(settings, business_id, uid, uidvalidity, generation=None):
                    (uid, uidvalidity, business_id, generation) if generation is not None else (uid, uidvalidity, business_id))
 
 
+def write_gmail_cursor(settings, business_id, history_id, generation=None):
+    with connect(settings.db_path) as db:
+        db.execute('UPDATE businesses SET gmail_history_id=? WHERE id=?'
+                   + (' AND mailbox_generation=?' if generation is not None else ''),
+                   (str(history_id), business_id, generation) if generation is not None else (str(history_id), business_id))
+
+
 def match_person(db, business_id, message):
     """Threading first, sender address second. Never creates a person: cycle 1 owns that."""
     thread = [token for token in (message['in_reply_to'] + ' ' + message['references']).split() if token]
@@ -532,28 +555,49 @@ def poll_replies(business_id: str, *, settings=None, send=None, fetch=None, llm=
     cursor moves past it.
     """
     settings = settings_or_default(settings)
-    send, fetch = send or smtp_send, fetch or imap_fetch
     moment = now_utc or datetime.now(timezone.utc)
     with connect(settings.db_path) as db:
         row = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
     if not row:
         raise ValueError('Unknown business')
     business = dict(row)
-    if not (business['imap_host'] and business['imap_user'] and business['imap_password_enc']):
+    if gmail.needs_reconnect(business):
         return 0
+    use_gmail = gmail.is_connected(business)
+    if not use_gmail and not (business['imap_host'] and business['imap_user'] and business['imap_password_enc']):
+        return 0
+    send = send or default_send(settings, business)
+
+    def gmail_fetch(target, last_uid, last_uidvalidity=None):
+        items, newest = gmail.fetch_messages(settings, business, last_uid)
+        return items, newest, None
+
+    fetch = fetch or (gmail_fetch if use_gmail else imap_fetch)
     last_uid, last_uidvalidity = business['imap_last_uid'], business['imap_uidvalidity']
-    messages, newest, uidvalidity = fetch(mailbox(settings, business, 'imap'), last_uid, last_uidvalidity)
+    last_history = business['gmail_history_id']
+    try:
+        if use_gmail:
+            messages, newest, uidvalidity = fetch(mailbox(settings, business, 'gmail'), last_history, None)
+        else:
+            messages, newest, uidvalidity = fetch(mailbox(settings, business, 'imap'), last_uid, last_uidvalidity)
+    except gmail.GmailAuthError:
+        gmail.mark_reconnect_needed(settings, business)
+        return 0
     cursor = last_uid if messages else newest
-    own = (business['smtp_user'] or '').strip().lower()
-    received = 0
+    own = gmail.from_address(business).lower()
+    received, failed = 0, False
     for message in messages:
         try:
             if handle_reply(settings, business, message, own, send=send, llm=llm, now_utc=moment):
                 received += 1
         except Exception:
+            failed = True
             break  # retried on the next sweep; the cursor is not advanced past it
         cursor = message['uid']
-    if cursor is not None and (cursor != last_uid or uidvalidity != last_uidvalidity):
+    if use_gmail:
+        if not failed and newest is not None and str(newest) != str(last_history or ''):
+            write_gmail_cursor(settings, business_id, newest, business['mailbox_generation'])
+    elif cursor is not None and (cursor != last_uid or uidvalidity != last_uidvalidity):
         write_cursor(settings, business_id, cursor, uidvalidity, business['mailbox_generation'])
     answer_pending_replies(settings, business, send=send, llm=llm, now_utc=moment)
     return received
@@ -578,9 +622,10 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
         if db.execute('SELECT 1 FROM messages WHERE person_id=? AND smtp_message_id=?',
                       (person['id'], message['message_id'])).fetchone():
             return False
-        db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,created_at)'
-                   " VALUES (?,?,'in',?,?,?,?)",
-                   (str(uuid4()), person['id'], message['subject'], text, message['message_id'], now()))
+        db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,gmail_thread_id,created_at)'
+                   " VALUES (?,?,'in',?,?,?,?,?)",
+                   (str(uuid4()), person['id'], message['subject'], text, message['message_id'],
+                    message.get('gmail_thread_id'), now()))
         db.execute('UPDATE people SET updated_at=? WHERE id=?', (now(), person['id']))
     if is_opt_out(text) or HOSTILE.search(text[:500]):
         return stop_contact(settings, business_id, person, 'reply_opt_out')
@@ -588,11 +633,13 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
         return True  # shown on the card, not answered
     references = ' '.join(part for part in (message['references'], message['message_id']) if part)
     attempt_reply(settings, business, person, in_reply_to=message['message_id'], references=references,
-                 subject=message['subject'], text=text, send=send, llm=llm, now_utc=now_utc)
+                 subject=message['subject'], text=text, send=send, llm=llm, now_utc=now_utc,
+                 thread_id=message.get('gmail_thread_id'))
     return True
 
 
-def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None):
+def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None,
+                  thread_id=None):
     """Decide and try to send one reply to one already-stored inbound message.
     Returns True when it went out, False when a guard blocked it (left
     exactly as it was for the next poll's answer_pending_replies to retry)."""
@@ -623,9 +670,16 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
     reply_subject = (subject or '').strip() or 'Your reply'
     if not reply_subject.casefold().startswith('re:'):
         reply_subject = 'Re: ' + reply_subject
+    if not thread_id:
+        with connect(settings.db_path) as db:
+            prior = db.execute(
+                'SELECT gmail_thread_id FROM messages WHERE person_id=? AND gmail_thread_id IS NOT NULL '
+                'ORDER BY created_at DESC,id DESC LIMIT 1', (person['id'],)).fetchone()
+        thread_id = prior['gmail_thread_id'] if prior else None
     deliver(settings, business, person, reply_subject[:255],
             compose_reply(business, person, text, analysis, move, llm=llm), move, send=send,
-            headers={'In-Reply-To': in_reply_to, 'References': references[-900:]}, now_utc=moment)
+            headers={'In-Reply-To': in_reply_to, 'References': references[-900:]}, now_utc=moment,
+            thread_id=thread_id)
     return True
 
 
@@ -664,7 +718,8 @@ def answer_pending_replies(settings, business, *, send, llm=None, now_utc=None):
             continue  # changed since the query ran, e.g. stopped earlier this same poll
         if attempt_reply(settings, business, person, in_reply_to=row['smtp_message_id'],
                          references=row['smtp_message_id'], subject=row['subject'] or '',
-                         text=row['body'], send=send, llm=llm, now_utc=now_utc):
+                         text=row['body'], send=send, llm=llm, now_utc=now_utc,
+                         thread_id=row.get('gmail_thread_id')):
             answered += 1
     return answered
 

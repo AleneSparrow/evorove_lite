@@ -64,6 +64,10 @@ def test_legal_pages_describe_the_current_product(client):
     assert 'do not include prospect names or email text' in privacy
     assert 'latest search status' in privacy and 'error type' in privacy
     assert 'The AI writes each outreach email on your behalf.' in privacy
+    assert 'Google user data (Limited Use)' in privacy
+    assert 'Google API Services User Data Policy' in privacy
+    assert 'gmail.send' in privacy and 'gmail.readonly' in privacy
+    assert 'does not promise any number of replies, meetings, or sales' in privacy
     dpa = pages['/dpa']
     assert 'Evorove is operated by [operator name pending], an individual' in dpa
     assert 'Address: [operator address pending].' in dpa

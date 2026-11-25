@@ -1,5 +1,12 @@
 """Owner notifications; errors never include provider URLs or exception text."""
+import os
+import smtplib
+import ssl
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from pathlib import Path
+from urllib.parse import urlparse
+from uuid import uuid4
 
 import httpx
 
@@ -25,6 +32,31 @@ def telegram(settings, text):
 
 def failure_alert(settings, business_id, kind, error_type):
     return telegram(settings, f'Evorove job failed: {kind}\nBusiness: {business_id or "system"}\nError: {error_type}')
+
+
+def system_email(settings, recipient, subject, body):
+    """Owner-facing mail through Resend (SYSTEM_SMTP_*). Never log the body."""
+    message = EmailMessage()
+    message['From'] = settings.get('SYSTEM_SMTP_FROM', 'dev@localhost')
+    message['To'] = recipient
+    message['Subject'] = subject
+    message.set_content(body)
+    host = settings.get('SYSTEM_SMTP_HOST')
+    if not host:
+        if urlparse(settings.base_url).hostname not in {'localhost', '127.0.0.1'}:
+            raise RuntimeError('System SMTP is not configured')
+        mailbox = Path('.local/mailbox')
+        mailbox.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = mailbox / (str(uuid4()) + '.eml')
+        with open(path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+            file.write(message.as_string())
+        return True
+    with smtplib.SMTP(host, int(settings.get('SYSTEM_SMTP_PORT', '587')), timeout=15) as smtp:
+        smtp.starttls(context=ssl.create_default_context())
+        if settings.get('SYSTEM_SMTP_USER'):
+            smtp.login(settings.get('SYSTEM_SMTP_USER'), settings.get('SYSTEM_SMTP_PASSWORD'))
+        smtp.send_message(message)
+    return True
 
 
 def daily_summary(settings, current=None):

@@ -108,8 +108,10 @@ def test_owner_can_confirm_manual_payment(client, settings, monkeypatch):
 def test_settings_page_shows_mailbox_hints(client):
     signup(client)
     page = client.get('/app/settings').text
-    assert page.count('Google Workspace: SMTP smtp.gmail.com, port 587 · IMAP imap.gmail.com, port 993 · use an App Password, not your account password') == 1
-    assert page.count('Other providers: use the SMTP/IMAP settings from your email provider') == 1
+    assert page.count('Connect Gmail</button>') == 1
+    assert 'Other email provider' in page
+    assert 'No servers, ports, or passwords to type.' in page
+    assert 'Google Workspace: SMTP smtp.gmail.com' not in page
     assert 'New mailboxes start slow: 10 emails on day one, +5 each day, up to your daily limit. This protects your sender reputation.' in page
     assert 'While paused, nothing is sent and replies are not answered.' in page
     assert 'deliverab' not in page.lower()
