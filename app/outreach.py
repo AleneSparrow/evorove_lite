@@ -498,6 +498,9 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
 def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=None) -> int:
     """One pain-first letter to every cold person we have not written to yet."""
     settings = settings_or_default(settings)
+    # TODO(byok): keys.available(settings, business_id)
+    if not ready(settings, business_id):
+        return 0
     send = send or smtp_send
     moment = now_utc or datetime.now(timezone.utc)
     with connect(settings.db_path) as db:
@@ -638,6 +641,9 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
     Returns True when it went out, False when a guard blocked it (left
     exactly as it was for the next poll's answer_pending_replies to retry)."""
     business_id = business['id']
+    # TODO(byok): keys.available(settings, business_id)
+    if llm is None and not ready(settings, business_id):
+        return False
     with connect(settings.db_path) as db:
         sent_moves = {row[0] for row in db.execute(
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL", (person['id'],))}

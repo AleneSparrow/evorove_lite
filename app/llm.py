@@ -181,7 +181,9 @@ def _matches(schema, value):
 
 
 def ready(settings, business_id):
-    """False when BYOK has no usable key — callers must not call ask()."""
+    """False when this business has no usable Anthropic key: do not call ask() or send mail."""
+    # TODO(byok): after feat/byok-anthropic merges, replace this ImportError
+    # guard with a direct `from . import keys` / `keys.available(settings, business_id)`.
     try:
         from . import keys
     except ImportError:

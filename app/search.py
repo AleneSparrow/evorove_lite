@@ -584,6 +584,7 @@ def run_search(business_id: str, *, limit: int = 20, dry_run: bool = False) -> l
     if business is None:
         raise LookupError("business not found")
     business = dict(business)
+    # TODO(byok): keys.available(settings, business_id)
     if not ready(settings, business_id):
         return []
     owned = current_run_id.get() is None

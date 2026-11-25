@@ -5,6 +5,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from . import billing, guards, notify, outreach, search
+from .llm import ready
 from .db import connect, now, current_run_id
 
 US_ZONES = ('America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix',
@@ -53,6 +54,12 @@ class Scheduler:
                                    (business_id, 'Lead search requires Pro with subscription access', now()))
                         db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
                         return
+                    # TODO(byok): keys.available(self.settings, business_id)
+                    if not ready(self.settings, business_id):
+                        db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'search_skipped',?,?)",
+                                   (business_id, 'Add your Anthropic API key in Settings to start', now()))
+                        db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
+                        return
                 # Same owner-local day as the first-letter cap (TIMEZONE_OWNER), not a UTC day.
                 day = guards._owner_day_start(self.settings, datetime.now(timezone.utc))
                 with connect(self.settings.db_path) as db:
@@ -63,8 +70,18 @@ class Scheduler:
                           search.run_search(business_id, limit=remaining) if remaining else [])
                 found, sent = len(people), 0
             elif kind == 'send':
+                # TODO(byok): keys.available(self.settings, business_id)
+                if not ready(self.settings, business_id):
+                    with connect(self.settings.db_path) as db:
+                        db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
+                    return
                 found, sent = 0, outreach.send_first_letters(business_id)
             elif kind == 'poll':
+                # TODO(byok): keys.available(self.settings, business_id)
+                if not ready(self.settings, business_id):
+                    with connect(self.settings.db_path) as db:
+                        db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
+                    return
                 found, sent = outreach.poll_replies(business_id), 0
             else:
                 if not notify.daily_summary(self.settings):
@@ -99,7 +116,9 @@ class Scheduler:
         with connect(self.settings.db_path) as db:
             businesses = [dict(row) for row in db.execute('SELECT * FROM businesses')]
         for business in businesses:
-            if not billing.entitled(business, current, settings=self.settings) or business['outreach_paused']:
+            # TODO(byok): keys.available(self.settings, business['id'])
+            if (not billing.entitled(business, current, settings=self.settings) or business['outreach_paused']
+                    or not ready(self.settings, business['id'])):
                 continue
             bid = business['id']
             day = guards._owner_day_start(self.settings, current)
