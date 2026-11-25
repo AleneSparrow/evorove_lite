@@ -73,7 +73,7 @@ def test_schema_and_fenced_json(db, monkeypatch):
     run_id = open_run(db)
     token = current_run_id.set(run_id)
     try:
-        assert llm.ask("system", "user", schema=SCHEMA, purpose="offer_reading") == {"ok": True}
+        assert llm.ask("system", "user", schema=SCHEMA, purpose="offer_reading", business_id="client-zero") == {"ok": True}
     finally:
         current_run_id.reset(token)
     with connect(db) as database:
@@ -90,7 +90,7 @@ def test_schema_mismatch_is_rejected_after_the_tokens_are_counted(db, monkeypatc
     token = current_run_id.set(run_id)
     try:
         with pytest.raises(llm.LLMRejected):
-            llm.ask("system", "user", schema=SCHEMA, purpose="offer_reading")
+            llm.ask("system", "user", schema=SCHEMA, purpose="offer_reading", business_id="client-zero")
     finally:
         current_run_id.reset(token)
     with connect(db) as database:
@@ -104,12 +104,12 @@ def test_rate_limit_retries_and_a_client_error_does_not(db, monkeypatch):
     messages = Messages(fail=(1, status_error(anthropic.RateLimitError, 429)))
     patch_anthropic(monkeypatch, messages)
     monkeypatch.setattr(llm, "_sleep", slept.append)
-    assert llm.ask("system", "user", purpose="web_search") == {"ok": True}
+    assert llm.ask("system", "user", purpose="web_search", business_id="client-zero") == {"ok": True}
     assert len(messages.calls) == 2 and slept == [0.5]
     denied = Messages(fail=(1, status_error(anthropic.BadRequestError, 400)))
     patch_anthropic(monkeypatch, denied)
     with pytest.raises(anthropic.BadRequestError):
-        llm.ask("system", "user", purpose="web_search")
+        llm.ask("system", "user", purpose="web_search", business_id="client-zero")
     assert len(denied.calls) == 1
 
 
@@ -126,7 +126,7 @@ def test_web_search_tool_and_corpus_exclude_model_text(db, monkeypatch):
     patch_anthropic(monkeypatch, messages)
     noted = {"type": "object", "additionalProperties": False, "required": ["ok"],
              "properties": {"ok": {"type": "boolean"}, "note": {"type": "string"}}}
-    assert llm.ask("system", "user", schema=noted, web_search=True, max_uses=3, purpose="web_search")["ok"] is True
+    assert llm.ask("system", "user", schema=noted, web_search=True, max_uses=3, purpose="web_search", business_id="client-zero")["ok"] is True
     tool = messages.calls[0]["tools"][0]
     assert tool["type"] == "web_search_20250305" and tool["name"] == "web_search" and tool["max_uses"] == 3
     assert tool["user_location"]["country"] == "US"
@@ -140,13 +140,13 @@ def test_daily_and_per_run_budgets_refuse_before_the_call(db, monkeypatch):
     monkeypatch.setattr("anthropic.Anthropic", boom)
     monkeypatch.setenv("DAILY_TOKEN_BUDGET", "0")
     with pytest.raises(llm.BudgetExhausted):
-        llm.ask("system", "user", purpose="offer_reading")
+        llm.ask("system", "user", purpose="offer_reading", business_id="client-zero")
     monkeypatch.setenv("DAILY_TOKEN_BUDGET", "400000")
     run_id = open_run(db, tokens_in=150_000)
     token = current_run_id.set(run_id)
     try:
         with pytest.raises(llm.BudgetExhausted):
-            llm.ask("system", "user", purpose="offer_reading")
+            llm.ask("system", "user", purpose="offer_reading", business_id="client-zero")
     finally:
         current_run_id.reset(token)
 
@@ -159,13 +159,13 @@ def test_missing_model_does_not_call_anthropic(db, monkeypatch):
 
     monkeypatch.setattr("anthropic.Anthropic", boom)
     with pytest.raises(llm.LLMRejected, match="ANTHROPIC_MODEL"):
-        llm.ask("system", "user", purpose="offer_reading")
+        llm.ask("system", "user", purpose="offer_reading", business_id="client-zero")
 
 
 def test_orphan_call_records_its_own_run(db, monkeypatch):
     assert current_run_id.get() is None
     patch_anthropic(monkeypatch, Messages())
-    llm.ask("system", "user", purpose="offer_reading")
+    llm.ask("system", "user", purpose="offer_reading", business_id="client-zero")
     with connect(db) as database:
         row = dict(database.execute("SELECT * FROM runs").fetchone())
     assert row["kind"] == "offer_reading" and row["status"] == "ok"
@@ -202,7 +202,7 @@ def test_json_after_a_pre_search_text_block_is_still_parsed(db, monkeypatch):
     ]
     messages = Scripted([_response(content, stop_reason="end_turn")])
     patch_anthropic(monkeypatch, messages)
-    assert llm.ask("system", "user", schema=SCHEMA, web_search=True, purpose="web_search") == {"ok": True}
+    assert llm.ask("system", "user", schema=SCHEMA, web_search=True, purpose="web_search", business_id="client-zero") == {"ok": True}
     assert "Acme" in llm.source_text.get()
 
 
@@ -211,7 +211,7 @@ def test_pause_turn_continues_the_conversation_up_to_three_times(db, monkeypatch
     final = _response([_block("text", text='{"ok": true}')], stop_reason="end_turn")
     messages = Scripted([paused, final])
     patch_anthropic(monkeypatch, messages)
-    assert llm.ask("system", "user", schema=SCHEMA, purpose="web_search") == {"ok": True}
+    assert llm.ask("system", "user", schema=SCHEMA, purpose="web_search", business_id="client-zero") == {"ok": True}
     assert len(messages.calls) == 2
     assert messages.calls[1]["messages"][-1] == {"role": "assistant", "content": paused.content}
 
@@ -222,7 +222,7 @@ def test_max_tokens_bumps_once_for_web_search_then_rejects(db, monkeypatch):
     messages = Scripted([truncated, truncated_again])
     patch_anthropic(monkeypatch, messages)
     with pytest.raises(llm.LLMRejected, match="max_tokens"):
-        llm.ask("system", "user", schema=SCHEMA, web_search=True, purpose="web_search")
+        llm.ask("system", "user", schema=SCHEMA, web_search=True, purpose="web_search", business_id="client-zero")
     assert len(messages.calls) == 2
     assert messages.calls[0]["max_tokens"] == 4096
     assert messages.calls[1]["max_tokens"] == llm.MAX_TOKENS_WEB_SEARCH
@@ -233,7 +233,7 @@ def test_null_in_a_string_field_is_coerced_to_empty_string(db, monkeypatch):
               "properties": {"ok": {"type": "boolean"}, "note": {"type": "string"}}}
     messages = Messages('{"ok": true, "note": null}')
     patch_anthropic(monkeypatch, messages)
-    assert llm.ask("system", "user", schema=schema, purpose="offer_reading") == {"ok": True, "note": ""}
+    assert llm.ask("system", "user", schema=schema, purpose="offer_reading", business_id="client-zero") == {"ok": True, "note": ""}
 
 
 def _array_nodes(schema):

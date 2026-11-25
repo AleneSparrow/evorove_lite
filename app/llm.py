@@ -180,9 +180,20 @@ def _matches(schema, value):
     return False
 
 
-def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str) -> dict:
+def ready(settings, business_id):
+    """False when BYOK has no usable key — callers must not call ask()."""
+    try:
+        from . import keys
+    except ImportError:
+        return True
+    return keys.available(settings, business_id)
+
+
+def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str, business_id: str) -> dict:
     import anthropic
     settings = load()
+    if not ready(settings, business_id):
+        _reject(purpose, "Add your Anthropic API key in Settings to start", None, "")
     api_key = settings.get("ANTHROPIC_API_KEY")
     model = settings.get("ANTHROPIC_MODEL")
     if not api_key or not model:
