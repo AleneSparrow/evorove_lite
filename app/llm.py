@@ -194,6 +194,7 @@ def ready(settings, business_id):
 def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str, business_id: str) -> dict:
     import anthropic
     settings = load()
+    # TODO(byok): keys.available(settings, business_id)
     if not ready(settings, business_id):
         _reject(purpose, "Add your Anthropic API key in Settings to start", None, "")
     api_key = settings.get("ANTHROPIC_API_KEY")
