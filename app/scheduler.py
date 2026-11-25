@@ -53,6 +53,14 @@ class Scheduler:
                                    (business_id, 'Lead search requires Pro with subscription access', now()))
                         db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
                         return
+                    row = dict(business)
+                if not billing.consume_trial_search(self.settings, row):
+                    with connect(self.settings.db_path) as db:
+                        view = billing.trial_view(row, self.settings)
+                        db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'search_skipped',?,?)",
+                                   (business_id, billing.trial_limit_text(view['plan_starts']), now()))
+                        db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
+                    return
                 # Same owner-local day as the first-letter cap (TIMEZONE_OWNER), not a UTC day.
                 day = guards._owner_day_start(self.settings, datetime.now(timezone.utc))
                 with connect(self.settings.db_path) as db:
@@ -99,6 +107,8 @@ class Scheduler:
         with connect(self.settings.db_path) as db:
             businesses = [dict(row) for row in db.execute('SELECT * FROM businesses')]
         for business in businesses:
+            if billing.trial_notice_due(business, current):
+                await asyncio.to_thread(notify.trial_ending, self.settings, business, current)
             if not billing.entitled(business, current, settings=self.settings) or business['outreach_paused']:
                 continue
             bid = business['id']

@@ -257,9 +257,13 @@ def create_app(settings=None, *, scheduler_enabled=True):
         bid = user['business_id']
         selected = request.query_params.get('person')
         business = board.business(s, bid)
+        trial = billing.trial_view(business, s)
         return render(request, 'board.html', business=business, columns=board.columns(s, bid),
                       entitled=billing.entitled(business, settings=s),
-                      last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s), person=board.person(s, bid, selected) if selected else None)
+                      last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s),
+                      trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
+                      trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
+                      person=board.person(s, bid, selected) if selected else None)
 
     @app.get('/app/people/{person_id}')
     def person_detail(request: Request, person_id: str):
@@ -316,6 +320,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         business = board.business(s, user['business_id'])
         billing.require_search(business, settings=s)
+        if billing.trial_view(business, s)['search_blocked']:
+            raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
         if not business['brief']:
             raise HTTPException(400, 'Add a search brief in Settings first')
         request.app.state.scheduler.dispatch(user['business_id'], 'search')
@@ -347,10 +353,14 @@ def create_app(settings=None, *, scheduler_enabled=True):
         bid = user['business_id']
         business = board.business(s, bid)
         billing.require_search(business, settings=s)
+        if billing.trial_view(business, s)['search_blocked']:
+            raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
         if not business['brief']:
             raise HTTPException(400, 'Add a search brief in Settings first')
         current = request.app.state.search_previews.get(bid)
         if not current or current.get('status') != 'running':
+            if not billing.consume_trial_search(s, business):
+                raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
             request.app.state.search_previews[bid] = {'status': 'running', 'people': []}
 
             async def execute_preview():

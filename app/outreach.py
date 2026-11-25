@@ -479,7 +479,7 @@ def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=No
                 db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
                            (business_id, person['id'], 'send_blocked', reason, now()))
             if reason in {'outreach_paused', 'mailbox_not_configured', 'postal_address_required',
-                          'base_url_required', 'daily_cap', 'unknown_business'}:
+                          'base_url_required', 'daily_cap', 'trial_cap', 'unknown_business'}:
                 break  # a business-wide block stops the run; quiet hours differ per recipient
             continue
         letter = first_letter(business, person)
