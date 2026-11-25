@@ -61,7 +61,7 @@ def load(path=".env"):
     return settings
 
 
-def password_cipher(settings):
+def password_cipher(settings, purpose=b'evorove:mailbox-password:v1'):
     """Fernet with a domain-separated key; cryptography approved by the owner."""
     import base64
     import hashlib
@@ -71,7 +71,7 @@ def password_cipher(settings):
     except ImportError:
         from fastapi import HTTPException
         raise HTTPException(503, 'Mailbox password encryption is not installed') from None
-    key = hmac.new(settings.secret.encode(), b'evorove:mailbox-password:v1', hashlib.sha256).digest()
+    key = hmac.new(settings.secret.encode(), purpose, hashlib.sha256).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 
@@ -81,3 +81,14 @@ def encrypt_password(settings, password):
 
 def decrypt_password(settings, encrypted):
     return password_cipher(settings).decrypt(encrypted.encode()).decode()
+
+
+GOOGLE_REFRESH_PURPOSE = b'evorove:google-refresh:v1'
+
+
+def encrypt_secret(settings, value, purpose=GOOGLE_REFRESH_PURPOSE):
+    return password_cipher(settings, purpose).encrypt(value.encode()).decode()
+
+
+def decrypt_secret(settings, encrypted, purpose=GOOGLE_REFRESH_PURPOSE):
+    return password_cipher(settings, purpose).decrypt(encrypted.encode()).decode()
