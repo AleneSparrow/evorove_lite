@@ -297,6 +297,15 @@ def create_app(settings=None, *, scheduler_enabled=True):
         bid = user['business_id']
         return render(request, 'metrics.html', business=board.business(s, bid), **board.metrics(s, bid))
 
+    @app.get('/dashboard')
+    def dashboard_page(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        period = board.parse_period(request.query_params.get('period'))
+        return render(request, 'dashboard.html', business=board.business(s, bid),
+                      **board.dashboard(s, bid, period))
+
     @app.get('/app/columns')
     def board_columns(request: Request):
         s = request.app.state.settings

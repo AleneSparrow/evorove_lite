@@ -181,6 +181,90 @@ def metrics(settings, business_id, current=None):
     return {'columns': [column['label'] for column in columns], 'rows': rows}
 
 
+PERIODS = (('7', '7 days'), ('30', '30 days'), ('90', '90 days'), ('all', 'All time'))
+OWN_CONTACTS = " AND p.source_url='owner'"
+FOUND_BY_SEARCH = " AND p.source_url!='owner'"
+
+
+def parse_period(value):
+    return value if value in {key for key, _ in PERIODS} else '30'
+
+
+def money(cents):
+    return f'${(cents or 0) / 100:,.2f}'
+
+
+def _period_since(period, current):
+    days = {'7': 7, '30': 30, '90': 90}.get(period)
+    return None if days is None else (current - timedelta(days=days)).isoformat()
+
+
+def _event_counts(db, business_id, since, source=''):
+    """Counts from people, messages (sent/inbound/offer), payments and meetings — never from log."""
+    people_time = ' AND p.created_at>=?' if since else ''
+    message_time = ' AND m.created_at>=?' if since else ''
+    payment_time = ' AND pay.created_at>=?' if since else ''
+    meeting_time = ' AND meet.created_at>=?' if since else ''
+    args = (business_id, since) if since else (business_id,)
+    people = f'FROM people p WHERE p.business_id=?{source}'
+    mail = ("FROM messages m JOIN people p ON p.id=m.person_id "
+            f"WHERE p.business_id=?{source}")
+    sent = db.execute(f"SELECT count(*) {mail} AND m.direction='out'{message_time}", args).fetchone()[0]
+    replies = db.execute(f"SELECT count(*) {mail} AND m.direction='in'{message_time}", args).fetchone()[0]
+    paid = db.execute(
+        "SELECT count(*), COALESCE(SUM(pay.amount_cents),0) FROM payments pay "
+        f"JOIN people p ON p.id=pay.person_id WHERE pay.business_id=? AND pay.test_mode=0{source}{payment_time}",
+        args).fetchone()
+    funnel, previous = [], None
+    for stage, title in STAGES:
+        stage_args = (business_id, stage, since) if since else (business_id, stage)
+        count = db.execute(f'SELECT count(*) {people} AND p.stage=?{people_time}', stage_args).fetchone()[0]
+        funnel.append({'stage': stage, 'title': title, 'count': count,
+                       'rate': None if previous is None else _rate(count, previous)})
+        previous = count
+    meet_from = ("FROM meetings meet JOIN people p ON p.id=meet.person_id "
+                 f"WHERE meet.business_id=? AND meet.status='booked'{source}{meeting_time}" if source else
+                 f"FROM meetings meet WHERE meet.business_id=? AND meet.status='booked'{meeting_time}")
+    return {
+        'people_added': db.execute(f'SELECT count(*) {people}{people_time}', args).fetchone()[0],
+        'emails_sent': sent,
+        'replies': replies,
+        'reply_rate': _rate(replies, sent),
+        'in_progress': next(step['count'] for step in funnel if step['stage'] == 'in_progress'),
+        'offers_sent': db.execute(f"SELECT count(*) {mail} AND lower(m.move)='offer'{message_time}", args).fetchone()[0],
+        'payments_count': paid[0],
+        'payments_cents': paid[1],
+        'payments_amount': money(paid[1]),
+        'meetings_booked': db.execute(f'SELECT count(*) {meet_from}', args).fetchone()[0],
+        'funnel': funnel,
+    }
+
+
+def dashboard(settings, business_id, period='30', current=None):
+    """Owner-facing results for one business from messages/payments/people/meetings, not log."""
+    period = parse_period(period)
+    current = current or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        raise ValueError('dashboard current must be timezone-aware')
+    since = _period_since(period, current.astimezone(timezone.utc))
+    with connect(settings.db_path) as db:
+        calendar = db.execute('SELECT calendar_connected FROM businesses WHERE id=?', (business_id,)).fetchone()
+        totals = _event_counts(db, business_id, since)
+        empty = db.execute('SELECT count(*) FROM people WHERE business_id=?', (business_id,)).fetchone()[0] == 0
+        sources = (
+            {'key': 'own', 'label': 'Your contacts', **_event_counts(db, business_id, since, OWN_CONTACTS)},
+            {'key': 'search', 'label': 'Found by search', **_event_counts(db, business_id, since, FOUND_BY_SEARCH)},
+        )
+    return {
+        'period': period,
+        'periods': PERIODS,
+        'empty': empty,
+        'calendar_connected': bool(calendar and calendar[0]),
+        **totals,
+        'sources': sources,
+    }
+
+
 def unsubscribe_token(settings, business_id, person_id):
     return URLSafeSerializer(settings.secret, salt='unsubscribe').dumps([business_id, person_id])
 

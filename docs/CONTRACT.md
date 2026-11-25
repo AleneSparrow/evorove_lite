@@ -72,6 +72,22 @@ CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT, business_id TEXT, person
 ```
 Changing this schema = new numbered migration + tell the other agents in the PR description.
 
+## Client results (migrations/010_client_metrics.sql)
+`/dashboard` counts from `people`, `messages` (out=sent, in=inbound, move=offer), `payments`, and `meetings`. It does not count `log` — that table stays an operational journal (`sent` / `inbound` / `offer` / `payment_recorded`). `/app/metrics` is unchanged.
+
+`businesses.calendar_connected` INTEGER NOT NULL DEFAULT 0. `0` hides Meetings booked; `1` shows the booked-meeting count. Calendar (task 25) owns connecting the mailbox/calendar and writing rows. Do not insert meetings from the dashboard.
+
+```sql
+CREATE TABLE meetings (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  person_id TEXT REFERENCES people(id),
+  status TEXT NOT NULL CHECK (status IN ('booked','cancelled')) DEFAULT 'booked',
+  created_at TEXT NOT NULL
+);
+```
+`status`: `booked` (counts on Results), `cancelled` (kept for history, not counted). Calendar may add slot/event columns later; it must keep these fields and statuses.
+
 ## Module interfaces (stable — implement exactly these names)
 ```python
 # search.py
