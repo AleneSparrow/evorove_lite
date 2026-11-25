@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app import billing, notify, outreach, scheduler
-from app.db import connect, now
+from app.db import connect, migrate, now
 from test_core import business, client, deliver, event, form, settings, signup
 from test_guards import DAYTIME, add_out_messages, make_business, make_person
 
@@ -174,6 +174,7 @@ def test_trial_ending_email_is_sent_once_in_the_24h_window(client, settings, mon
 
 def test_trial_cap_stops_first_letter_run(settings):
     settings.values['TRIAL_MAX_SENDS'] = '1'
+    migrate(settings.db_path)
     make_business(settings, subscription_status='on_trial', outreach_paused=0)
     first = make_person(settings, email='one@clinic.example')
     make_person(settings, email='two@clinic.example')

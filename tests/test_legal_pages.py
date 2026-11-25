@@ -32,7 +32,11 @@ def test_legal_pages_describe_the_current_product(client):
         if path != '/unsubscribe':
             assert client.get(path).status_code == 200
         lowered = html.lower()
-        assert 'trial' not in lowered
+        if path == '/terms':
+            assert '3-day free trial' in lowered
+            assert 'there is no free period' not in lowered
+        else:
+            assert 'trial' not in lowered
         for phrase in BANNED:
             assert phrase not in lowered, (path, phrase)
         if path != '/unsubscribe':

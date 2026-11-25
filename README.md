@@ -126,8 +126,9 @@ make lint
 15 минут вне тихих часов, IMAP каждые 5 минут, сводка в 09:00 TIMEZONE_OWNER.
 После позднего старта дневные задачи догоняются один раз. Автоматические задания
 применяются к бизнесам с outreach_paused=0 и доступом по billing.entitled:
-статус active либо cancelled с корректной датой subscription_ends_at в будущем.
-Остальные статусы (включая on_trial) доступа не дают. Плановый поиск блокируется
+статус active, on_trial (пока trial_ends_at в будущем или не задан), либо cancelled
+с корректной датой subscription_ends_at в будущем.
+Остальные статусы доступа не дают. Плановый поиск блокируется
 только успешным поиском за текущие сутки TIMEZONE_OWNER; сбой допускает повтор.
 Общий лимит поиска — 20 новых контактов за сутки владельца. Внешние вызовы работают
 в потоках этого же процесса. Запуски и ошибки записываются в runs; сбой не останавливает
@@ -183,9 +184,11 @@ CSP form-action разрешает только self и https://*.lemonsqueezy.c
 
 Starter — **$199/месяц**: продажа своим контактам от первого письма до оплаты,
 без поиска. Pro — **$499/месяц**: всё из Starter плюс поиск по США, до примерно
-20 новых людей в день при наличии проверенных совпадений. Пробного периода нет.
+20 новых людей в день при наличии проверенных совпадений. Оба тарифа: 3-day free trial.
 Отмена в любой момент через Plans → Change plan or cancel.
-Поиск, Search preview и автоматический дневной поиск требуют `plan=pro` и `subscription_status=active`.
+Поиск, Search preview и автоматический дневной поиск требуют `plan=pro` и доступ по `billing.entitled`
+(`active` или `on_trial`). На время trial действуют потолки `TRIAL_MAX_SENDS` (по умолчанию 30) и
+`TRIAL_MAX_SEARCH_RUNS` (по умолчанию 1).
 
 Оба активных тарифа: Board → Add contacts → CSV или Add one.
 CSV UTF-8, максимум 1000 строк; заголовки `email,name,company,website,role,us_state,note`.
@@ -196,10 +199,13 @@ Email и note обязательны. Note (до 500 символов) — ре�
 существующие guards и текущую паузу. Схема SQLite и миграции не менялись.
 
 В Lemon Squeezy владелец создаёт один продукт с двумя subscription-вариантами:
-Starter — USD 199 каждые 1 month, Pro — USD 499 каждые 1 month, без free trial.
-ID вариантов нужно вписать в `LEMONSQUEEZY_VARIANT_STARTER` / `LEMONSQUEEZY_VARIANT_PRO`.
-Для смены плана разрешите переходы между вариантами в Customer Portal;
-приложение открывает свежую ссылку портала, а тариф обновляет только подписанный webhook.
-Checkout дополнительно отправляет `skip_trial=true`. Варианты автоматически не создаются.
-Официальные инструкции: [Variants](https://docs.lemonsqueezy.com/help/products/variants),
+Starter — USD 199 каждые 1 month, Pro — USD 499 каждые 1 month, у каждого варианта
+3-day free trial. ID вариантов нужно вписать в `LEMONSQUEEZY_VARIANT_STARTER` /
+`LEMONSQUEEZY_VARIANT_PRO`. Для смены плана разрешите переходы между вариантами
+в Customer Portal; приложение открывает свежую ссылку портала, а тариф обновляет
+только подписанный webhook. Checkout отправляет `skip_trial=true` только если этот
+email или Lemon Squeezy `customer_id` уже использовали trial. Шаги кабинета —
+[docs/TRIAL_RU.md](docs/TRIAL_RU.md). Варианты автоматически не создаются.
+Официальные инструкции: [Free Trials](https://docs.lemonsqueezy.com/help/products/free-trials),
+[Variants](https://docs.lemonsqueezy.com/help/products/variants),
 [Subscriptions](https://docs.lemonsqueezy.com/help/products/subscriptions).

@@ -30,6 +30,13 @@ def utc_date(value):
         return None
 
 
+def field(row, name, default=None):
+    """Read a column from a mapping or sqlite3.Row."""
+    if row is None or name not in row.keys():
+        return default
+    return row[name]
+
+
 def is_client_zero(business, settings):
     """Evorove selling its own subscription. Pass `settings` (not a bare id) so every
     caller that already has it gets the carve-out for free -- there is no separate
@@ -87,12 +94,12 @@ def trial_limit_text(plan_starts):
 
 def trial_view(business, settings, current=None):
     empty = {'days_left': None, 'limit_reached': False, 'plan_starts': None, 'search_blocked': False}
-    if not business or business.get('subscription_status') != 'on_trial':
+    if not business or field(business, 'subscription_status') != 'on_trial':
         return empty
     if settings is not None and is_client_zero(business, settings):
         return empty
     current = current or datetime.now(timezone.utc)
-    ends = utc_date(business.get('trial_ends_at'))
+    ends = utc_date(field(business, 'trial_ends_at'))
     seconds = (ends - current).total_seconds() if ends else None
     days_left = None if seconds is None else (0 if seconds <= 0 else ceil(seconds / 86400))
     plan_starts = ends.date().isoformat() if ends else None
@@ -107,7 +114,7 @@ def trial_view(business, settings, current=None):
 
 
 def consume_trial_search(settings, business):
-    if business.get('subscription_status') != 'on_trial' or is_client_zero(business, settings):
+    if field(business, 'subscription_status') != 'on_trial' or is_client_zero(business, settings):
         return True
     cap = env_int(settings, 'TRIAL_MAX_SEARCH_RUNS', DEFAULT_TRIAL_SEARCH_RUNS)
     with connect(settings.db_path) as db:
@@ -120,9 +127,9 @@ def consume_trial_search(settings, business):
 
 
 def trial_notice_due(business, current=None):
-    if business.get('subscription_status') != 'on_trial':
+    if field(business, 'subscription_status') != 'on_trial':
         return False
-    ends = utc_date(business.get('trial_ends_at'))
+    ends = utc_date(field(business, 'trial_ends_at'))
     if not ends:
         return False
     delta = ends - (current or datetime.now(timezone.utc))
@@ -142,7 +149,7 @@ def entitled(business, current=None, *, client_zero_id=None, settings=None):
     if status == 'active':
         return True
     if status == 'on_trial':
-        ends = utc_date(business.get('trial_ends_at'))
+        ends = utc_date(field(business, 'trial_ends_at'))
         return ends is None or current < ends
     ends = utc_date(business['subscription_ends_at'])
     return status == 'cancelled' and ends is not None and current < ends
