@@ -99,6 +99,9 @@ def can_send(business_id, email, now_utc, *, settings=None, kind='greet'):
             return False, 'unknown_business'
         if business['outreach_paused']:
             return False, 'outreach_paused'
+        from .keys import available
+        if not available(settings, business_id):
+            return False, 'ai_key_required'
         if not (business['smtp_host'] and business['smtp_user'] and business['smtp_password_enc']):
             return False, 'mailbox_not_configured'
         if len((business['postal_address'] or '').strip()) < 10:

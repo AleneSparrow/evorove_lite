@@ -44,6 +44,13 @@ def business(settings):
         return dict(db.execute('SELECT * FROM businesses').fetchone())
 
 
+def enable_ai(settings, business_id=None, key='sk-ant-test-xxxx'):
+    from app.keys import store
+    bid = business_id or business(settings)['id']
+    store(settings, bid, key)
+    return bid
+
+
 def event(bid, test=False, stamp='2026-11-03T10:00:00Z', status='active'):
     return {'meta': {'event_name': 'subscription_created', 'custom_data': {'business_id': bid}, 'test_mode': test},
             'data': {'type': 'subscriptions', 'id': 'sub-1', 'attributes': {'variant_id': 100, 'customer_id': 7,
@@ -70,7 +77,7 @@ def test_migrations_and_health(client, settings):
     with connect(settings.db_path) as db:
         assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
-        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 7
+        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 8
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
@@ -460,6 +467,6 @@ def test_env_example_has_only_empty_values():
     from app.db import ROOT
     entries = (ROOT / '.env.example').read_text().splitlines()
     assert {'MARKET_SIGNALS=', 'PER_RUN_TOKEN_BUDGET=', 'EXTRA_ALLOWED_ORIGINS=',
-            'OPERATOR_NAME=', 'OPERATOR_ADDRESS='} <= set(entries)
-    assert len(entries) == 27
+            'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'MODEL_PRICES_PATH='} <= set(entries)
+    assert len(entries) == 28
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)
