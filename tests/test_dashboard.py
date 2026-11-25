@@ -2,9 +2,10 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
-from app.board import dashboard, parse_period
+from app.board import dashboard, format_meeting_start, parse_period
 from app.db import connect, now
 from app.main import create_app
+from test_app import add_person as add_live_person
 from test_core import business, client, settings, signup
 
 CURRENT = datetime(2026, 11, 25, 15, 0, tzinfo=timezone.utc)
@@ -231,6 +232,42 @@ def test_meetings_card_stays_hidden_until_calendar_is_connected(client, settings
     with connect(settings.db_path) as db:
         db.execute("UPDATE meetings SET status='cancelled' WHERE id='meet-own'")
     assert dashboard(settings, bid, 'all', CURRENT)['meetings_booked'] == 0
+
+
+def test_format_meeting_start_is_utc_from_starts_at():
+    assert format_meeting_start('2026-11-25T15:00:00+00:00') == 'Nov 25, 2026, 15:00 UTC'
+    assert format_meeting_start('2026-11-05T09:30:00Z') == 'Nov 5, 2026, 09:30 UTC'
+    assert format_meeting_start(None) == ''
+
+
+def test_person_card_shows_meeting_booked_from_starts_at(client, settings):
+    signup(client)
+    bid = business(settings)['id']
+    pid = add_live_person(settings, bid)
+    starts = at(2026, 11, 25, 15)
+    with connect(settings.db_path) as db:
+        db.execute(
+            'INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone) '
+            'VALUES (?,?,?,?,?,?,?,?)',
+            ('meet-card', bid, pid, 'booked', now(), starts, at(2026, 11, 25, 15, 30), 'America/New_York'))
+    page = client.get('/app/people/' + pid).text
+    assert 'Meeting booked' in page and 'Nov 25, 2026, 15:00 UTC' in page
+    board = client.get('/app').text
+    assert 'Meeting booked' in board and 'Nov 25, 2026, 15:00 UTC' in board
+
+
+def test_cancelled_or_dateless_meeting_is_hidden_on_the_card(client, settings):
+    signup(client)
+    bid = business(settings)['id']
+    pid = add_live_person(settings, bid)
+    with connect(settings.db_path) as db:
+        db.execute(
+            'INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at) VALUES (?,?,?,?,?,?)',
+            ('meet-cancel', bid, pid, 'cancelled', now(), at(2026, 11, 25, 15)))
+    assert 'Meeting booked' not in client.get('/app/people/' + pid).text
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE meetings SET status='booked', starts_at=NULL WHERE id='meet-cancel'")
+    assert 'Meeting booked' not in client.get('/app/people/' + pid).text
 
 
 def test_internal_metrics_page_is_unchanged(client, settings):

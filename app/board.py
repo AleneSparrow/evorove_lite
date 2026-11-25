@@ -26,7 +26,47 @@ def business(settings, business_id):
 def columns(settings, business_id):
     with connect(settings.db_path) as db:
         rows = db.execute('SELECT * FROM people WHERE business_id=? ORDER BY updated_at DESC, id', (business_id,)).fetchall()
-    return [{'stage': stage, 'title': title, 'people': [dict(row) for row in rows if row['stage'] == stage]} for stage, title in STAGES]
+        booked = {}
+        for item in db.execute(
+                "SELECT * FROM meetings WHERE business_id=? AND status='booked' AND starts_at IS NOT NULL "
+                'ORDER BY starts_at DESC, created_at DESC, id DESC', (business_id,)):
+            booked.setdefault(item['person_id'], _public_meeting(item))
+    return [{'stage': stage, 'title': title, 'people': [
+        {**dict(row), 'meeting': booked.get(row['id'])} for row in rows if row['stage'] == stage
+    ]} for stage, title in STAGES]
+
+
+def format_meeting_start(starts_at, tz_name=None):
+    """Card date from starts_at (UTC ISO-8601). tz_name is stored for calendar, not display."""
+    del tz_name
+    if not starts_at:
+        return ''
+    try:
+        stamp = datetime.fromisoformat(str(starts_at).replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    else:
+        stamp = stamp.astimezone(timezone.utc)
+    return stamp.strftime('%b ') + str(stamp.day) + stamp.strftime(', %Y, %H:%M UTC')
+
+
+def _public_meeting(row):
+    if not row or not row['starts_at']:
+        return None
+    meeting = dict(row)
+    meeting['when'] = format_meeting_start(meeting['starts_at'], meeting.get('timezone'))
+    if urlparse(meeting.get('meet_link') or '').scheme not in {'http', 'https'}:
+        meeting['meet_link'] = None
+    return meeting
+
+
+def _booked_meeting(db, business_id, person_id):
+    return _public_meeting(db.execute(
+        "SELECT * FROM meetings WHERE business_id=? AND person_id=? AND status='booked' "
+        'AND starts_at IS NOT NULL ORDER BY starts_at DESC, created_at DESC, id DESC LIMIT 1',
+        (business_id, person_id)).fetchone())
 
 
 def person(settings, business_id, person_id):
@@ -35,8 +75,10 @@ def person(settings, business_id, person_id):
         if not row:
             raise HTTPException(404, 'Person not found')
         messages = [dict(item) for item in db.execute('SELECT * FROM messages WHERE person_id=? ORDER BY created_at,id', (person_id,))]
+        meeting = _booked_meeting(db, business_id, person_id)
     result = dict(row)
     result['messages'] = messages
+    result['meeting'] = meeting
     result['owner_supplied'] = result['source_url'] == 'owner'
     for key in ('source_url', 'website'):
         if urlparse(result.get(key) or '').scheme not in {'http', 'https'}:
