@@ -483,11 +483,13 @@ def create_app(settings=None, *, scheduler_enabled=True):
         return _book_view(request, s, token, confirm=True)
 
     def _book_view(request, s, token, *, confirm):
-        try:
-            bid, pid, slot_token = calendar.load_book_token(s, token)
-        except ValueError:
-            raise HTTPException(404, 'That booking link is not valid') from None
+        auth.rate_limit(s, auth.client_ip(request), token, 'book')
         with connect(s.db_path) as db:
+            try:
+                link = calendar.load_book_link(db, token)
+            except ValueError:
+                raise HTTPException(404, 'That booking link is not valid') from None
+            bid, pid, slot_token = link['business_id'], link['person_id'], link['slot_token']
             biz = calendar.load_business(db, bid)
             person = db.execute('SELECT * FROM people WHERE business_id=? AND id=?', (bid, pid)).fetchone()
             if not person:
@@ -495,29 +497,30 @@ def create_app(settings=None, *, scheduler_enabled=True):
             person = dict(person)
             already = calendar.booked_meeting(db, pid)
             tz_name = (biz or {}).get('calendar_timezone')
+            business_name = (biz or {}).get('name') or ''
+            page = dict(token=token, when=None, meet_link=None, business_name=business_name)
             if not calendar.connected(biz):
-                return render(request, 'book.html', connected=False, already=False, done=False, taken=False,
-                              token=token, when=None, meet_link=None)
-            if already:
+                return render(request, 'book.html', connected=False, already=False, done=False, taken=False, **page)
+            if already or link.get('used_at'):
+                meeting = already or {}
                 return render(request, 'book.html', connected=True, already=True, done=False, taken=False,
-                              token=token, when=calendar.format_when(already, tz_name),
-                              meet_link=already.get('meet_link'))
+                              **{**page, 'when': calendar.format_when(meeting, tz_name),
+                                 'meet_link': meeting.get('meet_link')})
             start, end = calendar.parse_slot_token(slot_token)
             when = calendar.format_when({'starts_at': start.isoformat() if start else None}, tz_name)
+            page['when'] = when
             if not confirm:
-                return render(request, 'book.html', connected=True, already=False, done=False, taken=False,
-                              token=token, when=when, meet_link=None)
+                return render(request, 'book.html', connected=True, already=False, done=False, taken=False, **page)
             try:
                 booked = calendar.book(db, biz, person, slot_token, settings=s)
             except calendar.Disconnected:
-                return render(request, 'book.html', connected=False, already=False, done=False, taken=False,
-                              token=token, when=when, meet_link=None)
+                return render(request, 'book.html', connected=False, already=False, done=False, taken=False, **page)
             if not booked:
-                return render(request, 'book.html', connected=True, already=False, done=False, taken=True,
-                              token=token, when=when, meet_link=None)
+                return render(request, 'book.html', connected=True, already=False, done=False, taken=True, **page)
+            calendar.mark_book_link_used(db, token)
             return render(request, 'book.html', connected=True, already=False, done=True, taken=False,
-                          token=token, when=calendar.format_when(booked, tz_name),
-                          meet_link=booked.get('meet_link'))
+                          **{**page, 'when': calendar.format_when(booked, tz_name),
+                             'meet_link': booked.get('meet_link')})
 
     @app.post('/app/settings')
     async def update_settings(request: Request):

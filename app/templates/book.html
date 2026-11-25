@@ -1,5 +1,5 @@
 {% extends 'base.html' %}{% block title %}Book a time · Evorove{% endblock %}{% block content %}
-<div class="narrow">{% if not connected %}<h1>Calendar disconnected</h1><p>This time is no longer offered. Write back and we will follow up.</p>
+<div class="narrow">{% if business_name %}<p class="eyebrow">{{ business_name }}</p>{% endif %}{% if not connected %}<h1>Calendar disconnected</h1><p>This time is no longer offered. Write back and we will follow up.</p>
 {% elif already and not done %}<h1>Meeting booked</h1><p>This conversation already has a time: {{ when }}.</p>
 {% elif done %}<h1>Meeting booked</h1><p>You are booked for {{ when }}.</p>{% if meet_link %}<p><a href="{{ meet_link }}" rel="noopener noreferrer" target="_blank">Join Google Meet ↗</a></p>{% endif %}<p>A calendar invitation is on its way.</p>
 {% elif taken %}<h1>That time was taken</h1><p>{{ when }} is no longer free. Reply to the email and we will send the next times that work.</p>

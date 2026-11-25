@@ -1,12 +1,16 @@
 """Google Calendar: slots, booking into meetings, OAuth revoke. Google is mocked."""
-from datetime import datetime, timezone
+import base64
+import re
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app import board, calendar
 from app.db import connect, migrate, now
+from app.main import create_app
 from app.settings import Settings, encrypt_secret
 from test_core import business, client, form, settings, signup
 from test_guards import make_business, make_person
@@ -190,3 +194,105 @@ def test_authorize_url_asks_offline_consent(cal_settings):
     url = calendar.authorize_url(cal_settings, 'state', 'https://testserver/app/settings/calendar/callback')
     assert 'access_type=offline' in url and 'prompt=consent' in url
     assert 'calendar.freebusy' in url
+
+
+def _token_from(url):
+    return url.rsplit('/', 1)[-1]
+
+
+def test_book_token_is_unguessable_and_hides_payload(cal_settings):
+    make_business(cal_settings)
+    person = make_person(cal_settings)
+    slot = '2026-11-25T15:00:00+00:00|2026-11-25T16:00:00+00:00'
+    with connect(cal_settings.db_path) as db:
+        first = calendar.issue_book_link(db, cal_settings, 'biz-1', person['id'], slot)
+        second = calendar.issue_book_link(db, cal_settings, 'biz-1', person['id'], slot)
+    token = _token_from(first)
+    padding = '=' * (-len(token) % 4)
+    assert len(base64.urlsafe_b64decode(token + padding)) >= 16
+    assert first != second
+    assert 'biz-1' not in token and person['id'] not in token and slot not in token
+    assert person['email'] not in first
+
+
+def test_book_link_expires_after_fourteen_days(cal_settings):
+    make_business(cal_settings)
+    person = make_person(cal_settings)
+    created = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    with connect(cal_settings.db_path) as db:
+        token = _token_from(calendar.issue_book_link(
+            db, cal_settings, 'biz-1', person['id'], 'slot', now=created))
+        assert calendar.load_book_link(db, token, now=created + timedelta(days=14))
+        with pytest.raises(ValueError, match='invalid book token'):
+            calendar.load_book_link(db, token, now=created + timedelta(days=14, seconds=1))
+
+
+def test_book_page_shows_only_free_time_and_business_name(client, settings, monkeypatch):
+    signup(client)
+    bid = business(settings)['id']
+    from test_app import add_person
+    pid = add_person(settings, bid)
+    attach(settings, bid)
+    start = datetime(2026, 11, 25, 15, tzinfo=timezone.utc)
+    slot = f'{start.isoformat()}|{start.replace(hour=16).isoformat()}'
+    with connect(settings.db_path) as db:
+        token = _token_from(calendar.issue_book_link(db, settings, bid, pid, slot))
+    page = client.get('/book/' + token)
+    assert page.status_code == 200
+    assert 'Acme' in page.text
+    assert calendar.format_when({'starts_at': start.isoformat()}, 'America/New_York') in page.text
+    assert 'Confirm this time' in page.text
+    assert 'owner@example.com' not in page.text
+    assert pid + '@example.com' not in page.text
+    assert 'google_refresh' not in page.text
+    assert 'Busy' not in page.text
+    assert 'Team standup' not in page.text
+
+
+def test_book_link_expires_after_booking(client, settings, monkeypatch):
+    signup(client)
+    bid = business(settings)['id']
+    from test_app import add_person
+    pid = add_person(settings, bid)
+    attach(settings, bid)
+    start = datetime(2026, 11, 25, 15, tzinfo=timezone.utc)
+    slot = f'{start.isoformat()}|{start.replace(hour=16).isoformat()}'
+    with connect(settings.db_path) as db:
+        token = _token_from(calendar.issue_book_link(db, settings, bid, pid, slot))
+
+    def fake_book(db, biz, person, slot_token, settings=None, client=None, now=None):
+        stamp = datetime.now(timezone.utc).isoformat()
+        db.execute(
+            '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone,meet_link)
+               VALUES (?,?,?,?,?,?,?,?,?)''',
+            ('meet-book', biz['id'], person['id'], 'booked', stamp, start.isoformat(),
+             start.replace(hour=16).isoformat(), 'America/New_York', 'https://meet.google.com/abc-defg'))
+        db.commit()
+        return {'starts_at': start.isoformat(), 'meet_link': 'https://meet.google.com/abc-defg'}
+
+    monkeypatch.setattr(calendar, 'book', fake_book)
+    booked = form(client, '/book/' + token)
+    assert booked.status_code == 200 and 'You are booked' in booked.text
+    with connect(settings.db_path) as db:
+        assert db.execute('SELECT used_at FROM calendar_book_links WHERE token=?', (token,)).fetchone()[0]
+    again = client.get('/book/' + token)
+    assert again.status_code == 200
+    assert 'already has a time' in again.text
+    assert 'Book this time' not in again.text
+    csrf = re.search('name="csrf" value="([^"]+)"', client.get('/app/settings').text)[1]
+    retry = client.post('/book/' + token, data={'csrf': csrf})
+    assert retry.status_code == 200 and 'Book this time' not in retry.text
+    with connect(settings.db_path) as db:
+        assert db.execute("SELECT count(*) FROM meetings WHERE status='booked'").fetchone()[0] == 1
+
+
+def test_book_page_rate_limits_by_ip(settings):
+    with TestClient(create_app(settings, scheduler_enabled=False),
+                    base_url='https://testserver', client=('127.0.0.1', 123)) as http:
+        headers = {'CF-Connecting-IP': '203.0.113.9'}
+        last = None
+        for index in range(31):
+            last = http.get(f'/book/missing-{index}', headers=headers)
+        assert last.status_code == 429
+        other = http.get('/book/missing-other', headers={'CF-Connecting-IP': '203.0.113.10'})
+        assert other.status_code == 404

@@ -1,12 +1,13 @@
 """Google Calendar: OAuth, free/busy slots, and booking into the meetings table."""
 import json
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import httpx
-from itsdangerous import BadSignature, URLSafeTimedSerializer
+from itsdangerous import URLSafeTimedSerializer
 
 from app import settings as app_settings
 
@@ -22,6 +23,8 @@ CALENDAR_LIST_URL = 'https://www.googleapis.com/calendar/v3/users/me/calendarLis
 FREEBUSY_URL = 'https://www.googleapis.com/calendar/v3/freeBusy'
 LEAD = timedelta(minutes=15)
 LOOKAHEAD_DAYS = 14
+BOOK_MAX_AGE = timedelta(days=14)
+BOOK_TOKEN_BYTES = 16  # 128 bits of url-safe entropy
 KINDS = ('phone', 'google_meet', 'in_person')
 DURATIONS = (15, 30, 45, 60)
 WEEKDAYS = ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
@@ -516,19 +519,37 @@ def load_business(db, business_id):
     return dict(row) if row else None
 
 
-def book_link(settings, business_id, person_id, slot_token):
-    token = URLSafeTimedSerializer(settings.secret, salt='calendar-book').dumps(
-        [business_id, person_id, slot_token])
+def issue_book_link(db, settings, business_id, person_id, slot_token, now=None):
+    token = secrets.token_urlsafe(BOOK_TOKEN_BYTES)
+    created = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+    db.execute(
+        'INSERT INTO calendar_book_links (token, business_id, person_id, slot_token, created_at) VALUES (?,?,?,?,?)',
+        (token, business_id, person_id, slot_token, created))
+    db.commit()
     return f'{settings.base_url}/book/{token}'
 
 
-def load_book_token(settings, token, max_age=14 * 24 * 3600):
-    try:
-        business_id, person_id, slot_token = URLSafeTimedSerializer(
-            settings.secret, salt='calendar-book').loads(token, max_age=max_age)
-    except (BadSignature, ValueError, TypeError) as exc:
-        raise ValueError('invalid book token') from exc
-    return business_id, person_id, slot_token
+def load_book_link(db, token, now=None):
+    if not token:
+        raise ValueError('invalid book token')
+    row = db.execute('SELECT * FROM calendar_book_links WHERE token=?', (token,)).fetchone()
+    if not row:
+        raise ValueError('invalid book token')
+    created = _parse_google_dt(row['created_at'])
+    moment = now or datetime.now(timezone.utc)
+    if created is None or moment - created > BOOK_MAX_AGE:
+        raise ValueError('invalid book token')
+    return dict(row)
+
+
+def mark_book_link_used(db, token, now=None):
+    used = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+    db.execute('UPDATE calendar_book_links SET used_at=? WHERE token=? AND used_at IS NULL', (used, token))
+    db.commit()
+
+
+def book_link(db, settings, business_id, person_id, slot_token, now=None):
+    return issue_book_link(db, settings, business_id, person_id, slot_token, now=now)
 
 
 def oauth_state(settings, business_id):

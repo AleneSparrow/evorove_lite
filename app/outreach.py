@@ -247,6 +247,7 @@ def compose_reply(business, person, inbound, analysis, move, *, llm=None, settin
         return _sign(business, _with_slots(body, move, business, person, settings, google, now_utc))
     facts = business['offer_text'] or '' if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER, BOOK_MEETING} else ''
     text = ''
+    # TODO(byok): keys.available(settings, business['id'])
     if llm is not None or (settings and ready(settings, business['id'])):
         try:
             answer = (llm or ask)(
@@ -282,14 +283,15 @@ def _with_slots(body, move, business, person, settings, google, now_utc):
             slots = calendar.offer_slots(db, full, person, settings=settings, client=google, now=now_utc)
         except calendar.Disconnected:
             return body + '\n\nCalendar disconnected. Write back and we will follow up.'
-    if slots is None:
-        return body + '\n\nCalendar disconnected. Write back and we will follow up.'
-    if not slots:
-        return body + '\n\nI do not have an open time in the next two weeks. Write back and I will check again.'
-    lines = []
-    for index, slot in enumerate(slots, 1):
-        lines.append(f'{index}. {slot["label"]}\n{calendar.book_link(settings, business["id"], person["id"], slot["token"])}')
-    return body + '\n\n' + '\n'.join(lines)
+        if slots is None:
+            return body + '\n\nCalendar disconnected. Write back and we will follow up.'
+        if not slots:
+            return body + '\n\nI do not have an open time in the next two weeks. Write back and I will check again.'
+        lines = []
+        for index, slot in enumerate(slots, 1):
+            link = calendar.issue_book_link(db, settings, business['id'], person['id'], slot['token'])
+            lines.append(f'{index}. {slot["label"]}\n{link}')
+        return body + '\n\n' + '\n'.join(lines)
 
 
 # --- mail transports (injected in tests; no network there) ------------------
