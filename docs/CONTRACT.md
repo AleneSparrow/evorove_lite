@@ -83,10 +83,18 @@ CREATE TABLE meetings (
   business_id TEXT NOT NULL REFERENCES businesses(id),
   person_id TEXT REFERENCES people(id),
   status TEXT NOT NULL CHECK (status IN ('booked','cancelled')) DEFAULT 'booked',
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  starts_at TEXT,
+  ends_at TEXT,
+  timezone TEXT,
+  google_event_id TEXT,
+  meet_link TEXT,
+  location TEXT
 );
 ```
-`status`: `booked` (counts on Results), `cancelled` (kept for history, not counted). Calendar may add slot/event columns later; it must keep these fields and statuses.
+`status`: `booked` (counts on Results; the person card shows “Meeting booked”), `cancelled` (kept for history, not counted, not shown on the card). Calendar writes rows; do not create a second meetings table.
+
+Slot fields (migrations/012_meeting_slot.sql): `starts_at` and `ends_at` are UTC ISO-8601 instants. The card date is `starts_at`. `timezone` is the IANA zone the guest sees. `google_event_id`, `meet_link`, and `location` are set when a Google event exists. Calendar (task 25) owns connecting the calendar and INSERT/UPDATE; keep these columns and statuses.
 
 ## Module interfaces (stable — implement exactly these names)
 ```python
