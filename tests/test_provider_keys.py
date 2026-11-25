@@ -45,6 +45,15 @@ def add_business(path, bid):
     return bid
 
 
+def tick_dispatches(monkeypatch, settings):
+    jobs = scheduler.Scheduler(settings)
+    dispatched = []
+    monkeypatch.setattr(jobs, 'dispatch', lambda bid, kind, since=None: dispatched.append((bid, kind)))
+    import asyncio
+    asyncio.run(jobs.tick(datetime(2026, 11, 3, 13, 0, tzinfo=timezone.utc)))
+    return dispatched
+
+
 def recording_client(monkeypatch, messages=None):
     seen = []
     inbox = messages or Messages()
@@ -125,20 +134,20 @@ def test_401_pauses_and_emails_without_taking_down_the_scheduler(db, monkeypatch
     assert not keys.available(s, 'biz-a')
     assert keys.available(s, 'biz-b')
     assert mailed and mailed[0][1] == 'biz-a'
-    jobs = scheduler.Scheduler(s)
-    dispatched = []
-    monkeypatch.setattr(jobs, 'dispatch', lambda bid, kind, since=None: dispatched.append((bid, kind)))
-    import asyncio
-    asyncio.run(jobs.tick(datetime(2026, 11, 3, 13, 0, tzinfo=timezone.utc)))
+    dispatched = tick_dispatches(monkeypatch, s)
     assert ('biz-b', 'search') in dispatched
     assert all(bid != 'biz-a' for bid, kind in dispatched)
 
 
-def test_low_credits_pauses_and_emails(db, monkeypatch):
+def test_low_credits_pauses_and_emails_without_taking_down_the_scheduler(db, monkeypatch):
     import anthropic
     s = settings_from_env()
     add_business(db, 'biz-a')
+    add_business(db, 'biz-b')
     keys.store(s, 'biz-a', SECRET_A)
+    keys.store(s, 'biz-b', SECRET_B)
+    with connect(db) as database:
+        database.execute("UPDATE businesses SET plan='pro',subscription_status='active',outreach_paused=0")
     mailed = []
     monkeypatch.setattr('app.notify.owner_email', lambda *args: mailed.append(args) or True)
     request = httpx.Request('POST', 'https://api.anthropic.com/v1/messages')
@@ -151,7 +160,12 @@ def test_low_credits_pauses_and_emails(db, monkeypatch):
     with pytest.raises(keys.ProviderKeyError, match='credits_low'):
         llm.ask('system', 'user', purpose='offer_reading', business_id='biz-a')
     assert keys.public_view(s, 'biz-a')['status'] == 'credits_low'
-    assert mailed
+    assert not keys.available(s, 'biz-a')
+    assert keys.available(s, 'biz-b')
+    assert mailed and mailed[0][1] == 'biz-a'
+    dispatched = tick_dispatches(monkeypatch, s)
+    assert ('biz-b', 'search') in dispatched
+    assert all(bid != 'biz-a' for bid, kind in dispatched)
 
 
 def test_usage_is_counted_per_business(db, monkeypatch):
@@ -216,11 +230,15 @@ def test_settings_empty_valid_and_invalid_states(client, settings, monkeypatch):
 
 
 def test_board_banner_pauses_trial_without_a_key(client, settings):
+    from app import guards
     signup(client)
     with connect(settings.db_path) as db:
-        db.execute("UPDATE businesses SET subscription_status='on_trial',plan='pro',brief='US founders'")
+        db.execute("UPDATE businesses SET subscription_status='on_trial',plan='pro',brief='US founders',outreach_paused=0")
+    bid = business(settings)['id']
     page = client.get('/app')
     assert 'Add your Anthropic API key in Settings to start' in page.text
+    ok, reason = guards.can_send(bid, 'lead@example.com', datetime.now(timezone.utc), settings=settings)
+    assert ok is False and reason == 'ai_key_required'
     enable_ai(settings)
     assert 'Add your Anthropic API key in Settings to start' not in client.get('/app').text
 
@@ -235,5 +253,7 @@ def test_metrics_card_shows_this_month_usage(client, settings):
                    ('u2', 'other', 'search', now(), 'ok', 9_999_999, 0))
     settings.values['ANTHROPIC_MODEL'] = 'claude-sonnet-4-5'
     page = client.get('/app/metrics')
-    assert 'AI usage this month: 2000000 tokens, ~$18.00' in page.text
+    shown = 'AI usage this month: 2000000 tokens, ~$18.00'
+    assert shown in page.text
+    assert shown in client.get('/app/settings').text
     assert '9999999' not in page.text

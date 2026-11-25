@@ -31,6 +31,7 @@ app/
   outreach.py      # cycle 2: first letter, IMAP replies, sales moves, offer, Done
   guards.py        # unsubscribe, postal address, suppression, quiet hours, daily cap
   llm.py           # one place that calls Anthropic, counts tokens, enforces budgets
+  keys.py          # per-business Anthropic keys; resolve/available; pause on 401/credits
   notify.py        # Telegram daily summary + failure alerts
   scheduler.py
   templates/       # landing, faq, legal, auth, board, settings, unsubscribe
@@ -71,6 +72,7 @@ CREATE TABLE runs (id TEXT PRIMARY KEY, business_id TEXT, kind TEXT NOT NULL, st
 CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT, business_id TEXT, person_id TEXT, event TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL);
 ```
 Changing this schema = new numbered migration + tell the other agents in the PR description.
+BYOK keys live in `migrations/014_provider_keys.sql` (`provider_keys`). Client-0 never uses that table for the live call.
 
 ## Module interfaces (stable — implement exactly these names)
 ```python
@@ -91,8 +93,16 @@ def can_send(business_id: str, email: str, now_utc) -> tuple[bool, str]: ...    
 def footer(business_id: str, person_id: str) -> str: ...                        # unsubscribe link + postal address
 
 # llm.py
-def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str) -> dict: ...
-# single entry to Anthropic; logs tokens to runs; refuses when daily token budget (DAILY_TOKEN_BUDGET, default 400000) is spent.
+def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str, business_id: str) -> dict: ...
+# single entry to Anthropic. business_id is a required keyword — the key is resolved on that call
+# (no global/ContextVar for the API key). Client-0 uses ANTHROPIC_API_KEY from .env; every other
+# business uses only its own encrypted row. Tokens are logged to runs for that business_id.
+# Refuses when daily token budget (DAILY_TOKEN_BUDGET, default 400000) is spent.
+
+# keys.py
+def available(settings, business_id: str) -> bool: ...
+# Gate for search, send, poll, replies, and any chat widget. True for client-0; otherwise True
+# only when that business has a valid Anthropic key. Scheduler skips a business when this is False.
 ```
 
 ## Settings (.env names)
