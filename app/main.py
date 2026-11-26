@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, contacts, outreach, search
+from . import auth, billing, board, contacts, outreach, search, social
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -202,7 +202,11 @@ def create_app(settings=None, *, scheduler_enabled=True):
     @app.get("/forgot-password")
     @app.get("/reset")
     def auth_page(request: Request):
-        return render(request, "auth.html", mode=request.url.path.strip("/"), token=request.query_params.get("token", ""))
+        mode = request.url.path.strip("/")
+        code = request.query_params.get("error", "")
+        return render(request, "auth.html", mode=mode, token=request.query_params.get("token", ""),
+                      providers=social.configured(request.app.state.settings) if mode in {"login", "signup"} else [],
+                      error=social.ERROR_TEXT.get(code, ""))
 
     @app.post("/signup")
     async def signup(request: Request):
@@ -224,6 +228,42 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user_id = await run_in_threadpool(auth.login, s, fields.get("email", ""), password, auth.client_ip(request))
         response = RedirectResponse("/app", status_code=303)
         auth.start_session(s, user_id, response)
+        return response
+
+    @app.get("/auth/{provider}/start")
+    def social_start(request: Request, provider: str):
+        if provider not in social.PROVIDERS:
+            raise HTTPException(404, "That sign-in method is not available")
+        s = request.app.state.settings
+        auth.rate_limit(s, auth.client_ip(request), secrets.token_hex(16), "oauth")
+        url, cookie = social.begin(s, provider, "signup" if request.query_params.get("from") == "signup" else "login")
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(social.COOKIE, cookie, max_age=600, httponly=True, secure=True, samesite="lax")
+        return response
+
+    @app.get("/auth/{provider}/callback")
+    def social_callback(request: Request, provider: str):
+        if provider not in social.PROVIDERS:
+            raise HTTPException(404, "That sign-in method is not available")
+        s = request.app.state.settings
+        cookie = request.cookies.get(social.COOKIE, "")
+        page = social.return_page(s, cookie)
+
+        def back(code):
+            response = RedirectResponse(f"/{page}?error={code}", status_code=303)
+            response.delete_cookie(social.COOKIE, secure=True, httponly=True, samesite="lax")
+            return response
+
+        if request.query_params.get("error"):
+            return back("denied")
+        auth.rate_limit(s, auth.client_ip(request), secrets.token_hex(16), "oauth")
+        try:
+            user_id = social.finish(s, provider, request.query_params.get("code", ""), request.query_params.get("state", ""), cookie)
+        except social.SocialLoginError as exc:
+            return back(exc.code if exc.code in social.ERROR_TEXT else "failed")
+        response = RedirectResponse("/app", status_code=303)
+        auth.start_session(s, user_id, response)
+        response.delete_cookie(social.COOKIE, secure=True, httponly=True, samesite="lax")
         return response
 
     @app.post("/logout")
@@ -415,7 +455,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
     def settings_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'settings.html', business=board.business(s, user['business_id']))
+        return render(request, 'settings.html', business=board.business(s, user['business_id']),
+                      sign_in_methods=auth.sign_in_methods(s, user['id']))
 
     @app.post('/app/settings')
     async def update_settings(request: Request):
@@ -424,6 +465,16 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(board.save_settings, s, user['business_id'], fields)
         return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.post('/app/settings/sign-in/{provider}/unlink')
+    async def unlink_sign_in(request: Request, provider: str):
+        await form(request)
+        if provider not in {'google', 'microsoft'}:
+            raise HTTPException(404, 'Unknown sign-in method')
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(auth.unlink_identity, s, user['id'], provider)
+        return RedirectResponse('/app/settings?signin=removed', status_code=303)
 
     @app.get('/faq')
     @app.get('/terms')

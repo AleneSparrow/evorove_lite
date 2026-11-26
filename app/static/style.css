@@ -17,7 +17,7 @@ h2{margin-bottom:12px;font-weight:600;font-size:clamp(32px,5vw,40px);line-height
 h3{font-size:17px;font-weight:600;line-height:1.35}
 p,li{line-height:1.55}
 a{color:var(--text);text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
-a:hover:not(.ev-btn-primary):not(.button){color:var(--accent)}
+a:hover:not(.ev-btn-primary):not(.button):not(.social-btn){color:var(--accent)}
 button,.button,.ev-btn-primary,.ev-btn-ghost{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 18px;border-radius:6px;font-family:Inter,system-ui,sans-serif;font-weight:600;font-size:14px;line-height:1.2;cursor:pointer;text-decoration:none}
 button,.button,.ev-btn-primary{background:var(--accent);color:var(--on-accent);border:0}
 button:hover,.button:hover,.ev-btn-primary:hover{background:var(--accent-hover);color:var(--on-accent)}
@@ -210,6 +210,17 @@ blockquote{margin:12px 0;padding:14px;background:var(--inset);border-radius:6px;
 .plans h2{flex-basis:100%;font-size:clamp(28px,4vw,36px)}
 .auth-panel{max-width:480px;margin:24px auto}
 .auth-panel nav{display:flex;flex-wrap:wrap;gap:8px 16px}
+.form-error{margin:0 0 16px;color:var(--accent)}
+.social-login{display:flex;flex-direction:column;gap:10px;margin:0 0 8px}
+a.social-btn{width:100%;min-height:48px;padding:12px 16px;border:1px solid var(--accent);border-radius:6px;background:var(--card);color:var(--text);font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:600;font-size:22px;letter-spacing:.03em;justify-content:center}
+a.social-btn:hover{background:var(--accent);color:var(--on-accent)}
+.social-or{display:flex;align-items:center;gap:12px;margin:8px 0 4px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.16em;text-transform:uppercase}
+.social-or::before,.social-or::after{content:"";flex:1;height:1px;background:var(--line)}
+.account-signin{margin-top:36px}
+.account-signin h2{font-size:clamp(28px,4vw,36px)}
+.signin-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.signin-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.signin-row form{margin:0}
 .narrow{max-width:680px;margin:0 auto}
 label{display:block;font-size:13px;font-weight:600;margin:18px 0}
 input,textarea,select{display:block;width:100%;margin-top:8px;padding:12px;min-height:44px;font:400 15px Inter,system-ui,sans-serif;color:var(--text);background:var(--inset);border:1px solid var(--line);border-radius:6px}

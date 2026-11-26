@@ -3,14 +3,13 @@ import hmac
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, billing
-from app.db import connect, migrate, now
+from app.db import ROOT, connect, migrate, now
 from app.main import create_app
 from app.settings import Settings
 
@@ -71,7 +70,11 @@ def test_migrations_and_health(client, settings):
     with connect(settings.db_path) as db:
         assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
-        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == len(list(Path('migrations').glob('*.sql')))
+        applied = {name for (name,) in db.execute('SELECT name FROM schema_migrations')}
+        files = {file.name for file in (ROOT / 'migrations').glob('*.sql')}
+        assert applied == files
+        assert '008_auth_identities.sql' in applied
+        assert '009_trial.sql' in applied
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
@@ -462,6 +465,7 @@ def test_env_example_has_only_empty_values():
     entries = (ROOT / '.env.example').read_text().splitlines()
     assert {'MARKET_SIGNALS=', 'PER_RUN_TOKEN_BUDGET=', 'EXTRA_ALLOWED_ORIGINS=',
             'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'TRIAL_MAX_SENDS=',
-            'TRIAL_MAX_SEARCH_RUNS='} <= set(entries)
-    assert len(entries) == 29
+            'TRIAL_MAX_SEARCH_RUNS=', 'GOOGLE_CLIENT_ID=', 'GOOGLE_CLIENT_SECRET=',
+            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET='} <= set(entries)
+    assert len(entries) == 33
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)
