@@ -151,6 +151,28 @@ def test_revoked_token_disconnects(cal_settings):
     assert row['calendar_connected'] == 0 and row['google_refresh_token_enc'] is None
 
 
+def test_book_meeting_letter_has_a_real_book_link_per_slot(cal_settings):
+    from app import outreach
+    make_business(cal_settings)
+    person = make_person(cal_settings)
+    biz = attach(cal_settings, calendar_duration_min=30, calendar_buffer_min=0)
+    now = datetime(2026, 11, 23, 8, 0, tzinfo=NY)
+    with connect(cal_settings.db_path) as db:
+        full = calendar.load_business(db, biz['id'])
+    body = outreach.compose_reply(
+        full, person, '', dict(outreach.ANALYSIS_FIELDS), outreach.BOOK_MEETING,
+        settings=cal_settings, google=FakeGoogle(), now_utc=now)
+    assert 'example.invalid' not in body
+    assert '/book/placeholder' not in body
+    numbered = re.findall(r'(?m)^(\d+)\. .+\n(https://testserver/book/[A-Za-z0-9_-]+)$', body)
+    assert numbered
+    links = [url for _, url in numbered]
+    assert len(links) == int(numbered[-1][0]) == len(set(links))
+    with connect(cal_settings.db_path) as db:
+        stored = {row[0] for row in db.execute('SELECT token FROM calendar_book_links')}
+    assert {url.rsplit('/', 1)[-1] for url in links} <= stored
+
+
 def test_disconnected_calendar_offers_no_slots(cal_settings):
     make_business(cal_settings)
     person = make_person(cal_settings)
@@ -323,3 +345,26 @@ def test_book_meeting_letter_gives_each_slot_a_real_link(cal_settings):
     for token in links:
         padding = '=' * (-len(token) % 4)
         assert len(base64.urlsafe_b64decode(token + padding)) >= 16
+
+
+def test_slot_choice_line_matches_offered_count():
+    assert outreach.slot_choice_line(1) == 'Reply with 1, or open a link to confirm.'
+    assert outreach.slot_choice_line(2) == 'Reply with 1 or 2, or open a link to confirm.'
+    assert outreach.slot_choice_line(3) == 'Reply with 1, 2 or 3, or open a link to confirm.'
+
+
+def test_book_meeting_letter_reply_prompt_follows_slot_count(cal_settings, monkeypatch):
+    make_business(cal_settings)
+    person = make_person(cal_settings)
+    biz = attach(cal_settings)
+    slots = [
+        {'token': 'slot-a', 'label': 'Wed 25 Nov, 10:00 AM–10:30 AM EST'},
+        {'token': 'slot-b', 'label': 'Wed 25 Nov, 10:30 AM–11:00 AM EST'},
+    ]
+    monkeypatch.setattr(calendar, 'offer_slots', lambda *args, **kwargs: slots)
+    letter = _book_letter(
+        cal_settings, person, biz,
+        body='Here are the next times that work. Reply with 1, 2 or 3, or open a link to confirm.')
+    assert 'Reply with 1 or 2, or open a link to confirm.' in letter
+    assert '1, 2 or 3' not in letter
+    assert letter.count('/book/') == 2

@@ -106,7 +106,7 @@ SAFE_FALLBACK = {
     END_CONTACT: 'Understood — I will leave it there. Thank you for the reply.',
     HANDOFF: 'Thanks for writing. This deserves a proper answer from a person rather than a quick one from me, '
              'so I am passing it on and someone will come back to you.',
-    BOOK_MEETING: 'Here are the next times that work. Reply with 1, 2 or 3, or open a link to confirm.',
+    BOOK_MEETING: 'Here are the next times that work.',
     MEETING_BOOKED: 'You are booked. A calendar invitation is on its way.',
 }
 
@@ -274,6 +274,25 @@ def _sign(business, body):
     return body + '\n\n' + (business['sender_name'] or business['name'] or '').strip()
 
 
+SLOT_CHOICE = re.compile(r'\s*Reply with [\d, or]+, or open a link to confirm\.?', re.I)
+
+
+def slot_choice_line(count):
+    if count < 1:
+        return ''
+    if count == 1:
+        listed = '1'
+    else:
+        listed = ', '.join(str(i) for i in range(1, count)) + f' or {count}'
+    return f'Reply with {listed}, or open a link to confirm.'
+
+
+def _apply_slot_choice(body, count):
+    cleaned = SLOT_CHOICE.sub('', body or '').strip()
+    line = slot_choice_line(count)
+    return f'{cleaned}\n\n{line}' if line else cleaned
+
+
 def _with_slots(body, move, business, person, settings, google, now_utc):
     if move != BOOK_MEETING or not settings:
         return body
@@ -287,6 +306,7 @@ def _with_slots(body, move, business, person, settings, google, now_utc):
             return body + '\n\nCalendar disconnected. Write back and we will follow up.'
         if not slots:
             return body + '\n\nI do not have an open time in the next two weeks. Write back and I will check again.'
+        body = _apply_slot_choice(body, len(slots))
         lines = []
         for index, slot in enumerate(slots, 1):
             link = calendar.issue_book_link(db, settings, business['id'], person['id'], slot['token'])
