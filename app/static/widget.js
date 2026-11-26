@@ -6,7 +6,7 @@
     if (!key) return;
     var base = new URL(script.src, window.location.href).origin;
     var storeKey = "evorove-widget:" + key;
-    var state = { visitor: "", accent: "#ff4d1a", sender: "Chat", booking: false, closed: false };
+    var state = { visitor: "", accent: "#ff4d1a", sender: "Chat", closed: false };
 
     function ready(fn) {
       if (document.body) fn();
@@ -72,7 +72,6 @@
         if (!payload || !payload.ok) return;
         state.accent = payload.accent || state.accent;
         state.sender = payload.sender || state.sender;
-        state.booking = !!payload.booking;
         mount();
       };
       xhr.onerror = function () {};
@@ -92,7 +91,6 @@
         '<div class="head"><strong></strong><button type="button" aria-label="Close chat">Close</button></div>' +
         '<div class="thread" aria-live="polite"></div>' +
         '<a class="pay" hidden target="_blank" rel="noopener noreferrer">Continue to payment</a>' +
-        '<p class="book">Calendar booking will appear here when connected.</p>' +
         '<p class="typing" hidden></p>' +
         '<form class="form"><label class="visually-hidden">Message</label>' +
         '<textarea maxlength="2000" required placeholder="Write a message"></textarea>' +
@@ -116,9 +114,7 @@
       var typing = shadow.querySelector(".typing");
       typing.textContent = state.sender + " is typing…";
       var pay = shadow.querySelector(".pay");
-      var book = shadow.querySelector(".book");
       var launcher = shadow.querySelector(".launcher");
-      book.style.display = state.booking ? "block" : "none";
 
       function render(payload) {
         if (!payload) return;

@@ -42,7 +42,7 @@ def generate(settings, business, person, inbound, reply=None):
     fn = reply or reply_fn
     try:
         move, body = fn(business, person, inbound, settings=settings, business_id=business["id"])
-        reply_text = " ".join(str(body or "").split())
+        reply_text = str(body or "").strip()
         if not reply_text:
             raise RuntimeError("empty chat reply")
         return "ok", move, reply_text

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import billing, chat, notify, outreach
+from . import billing, calendar, chat, notify, outreach
 from .db import connect, now
 
 SALT = 'evorove:widget:v1'
@@ -247,7 +247,7 @@ def _payload(settings, business, person, token, notice='', closed=False, payment
     return {
         'ok': True, 'visitor': token, 'messages': _messages(settings, person['id']),
         'notice': notice, 'closed': closed or person['stage'] in {'done', 'lost'},
-        'payment_url': pay, 'booking': False,
+        'payment_url': pay, 'booking': calendar.connected(business),
         'sender': (business['sender_name'] or business['name'] or 'Chat').strip() or 'Chat',
         'accent': business.get('widget_accent') or DEFAULT_ACCENT,
     }
@@ -310,7 +310,7 @@ def config(settings, origin, key):
         'ok': True,
         'accent': business.get('widget_accent') or DEFAULT_ACCENT,
         'sender': (business['sender_name'] or business['name'] or 'Chat').strip() or 'Chat',
-        'booking': False,
+        'booking': calendar.connected(business),
     }, business
 
 

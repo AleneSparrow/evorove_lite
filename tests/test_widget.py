@@ -1,5 +1,5 @@
 import inspect
-from datetime import timedelta
+from datetime import timedelta, timezone
 from html import unescape
 
 import pytest
@@ -306,3 +306,74 @@ def test_model_failure_leaves_inbound_for_email(client, settings, monkeypatch):
     owners = [item for item in sent if item[1] == 'Chat could not reply']
     assert len(owners) == 1
     assert owners[0][0] == 'owner@example.com'
+
+
+def test_widget_offers_the_same_slots_as_a_letter_and_books_one(client, settings, monkeypatch):
+    from app import calendar
+    from test_calendar import FakeGoogle, attach
+    from test_chat import _busy_at, _freeze_calendar, _meeting_ask
+
+    signup(client)
+    key = enable_widget(settings)
+    bid = business(settings)['id']
+    attach(settings, bid, calendar_duration_min=60, calendar_buffer_min=0)
+    fixed = _freeze_calendar(monkeypatch)
+    google = FakeGoogle()
+    monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
+    monkeypatch.setattr(llm, 'ask', _meeting_ask)
+    monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    opened = post_chat(client, key, 'We miss calls and want this fixed.')
+    assert opened.status_code == 200
+    assert opened.json()['booking'] is True
+    assert '/book/' not in opened.json()['messages'][-1]['body']
+    person = people_for(settings)[0]
+    with connect(settings.db_path) as db:
+        biz = calendar.load_business(db, bid)
+    open_before = calendar.open_slots(biz, [], now=fixed, count=3)
+    taken = open_before[0]
+    _busy_at(settings, bid, person['id'], taken['start'], taken['end'])
+    with connect(settings.db_path) as db:
+        expected = calendar.open_slots(biz, calendar.booked_busy(db, biz), now=fixed, count=3)
+    offered = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
+    body = offered.json()['messages'][-1]['body']
+    assert offered.json()['booking'] is True
+    assert taken['label'] not in body
+    assert '9:00 AM' not in body
+    assert all(slot['label'] in body for slot in expected)
+    assert body.count('/book/') == len(expected)
+    letter = outreach.compose_reply(
+        biz, person, 'Can we schedule a call?',
+        dict(outreach.ANALYSIS_FIELDS, wants_meeting=True), outreach.BOOK_MEETING,
+        llm=_meeting_ask, settings=settings, google=google, now_utc=fixed)
+    assert all(slot['label'] in letter for slot in expected)
+    assert taken['label'] not in letter
+    booked = post_chat(client, key, '1', visitor=opened.json()['visitor'])
+    assert 'You are booked' in booked.json()['messages'][-1]['body']
+    with connect(settings.db_path) as db:
+        rows = db.execute(
+            "SELECT starts_at FROM meetings WHERE business_id=? AND id!='meet-taken'", (bid,)).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0].startswith(expected[0]['start'].astimezone(timezone.utc).isoformat()[:19])
+
+
+def test_widget_hides_booking_when_the_calendar_is_not_connected(client, settings, monkeypatch):
+    from app.db import ROOT
+    from test_chat import _meeting_ask
+
+    signup(client)
+    key = enable_widget(settings)
+    monkeypatch.setattr(llm, 'ask', _meeting_ask)
+    monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    opened = post_chat(client, key, 'We miss calls and want this fixed.')
+    offered = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
+    body = offered.json()['messages'][-1]['body']
+    assert offered.json()['booking'] is False
+    assert '/book/' not in body
+    assert 'Calendar disconnected' not in body
+    assert 'Calendar booking will appear' not in body
+    assert 'Calendar booking will appear' not in (ROOT / 'app/static/widget.js').read_text()
+    chosen = post_chat(client, key, '1', visitor=opened.json()['visitor'])
+    assert 'You are booked' not in chosen.json()['messages'][-1]['body']
+    with connect(settings.db_path) as db:
+        assert db.execute('SELECT COUNT(*) FROM meetings').fetchone()[0] == 0
+

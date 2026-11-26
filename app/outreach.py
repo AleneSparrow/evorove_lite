@@ -722,8 +722,12 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
     return True
 
 
-def next_reply(business, person, message_row, *, llm=None, settings=None, strict=False):
-    """Decide and compose one chat reply through the same sales brain. No SMTP."""
+def next_reply(business, person, message_row, *, llm=None, settings=None, strict=False, google=None, now_utc=None):
+    """Decide and compose one chat reply through the same sales brain. No SMTP.
+
+    A connected calendar offers the same slots and /book/ links as a letter, and
+    a reply of 1, 2, or 3 books that slot. With no calendar, booking stays hidden.
+    """
     settings = settings_or_default(settings)
     text = message_row.get('body') or ''
     subject = message_row.get('subject') or ''
@@ -731,6 +735,23 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
         sent_moves = {row[0] for row in db.execute(
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL",
             (person['id'],))}
+        full = calendar.load_business(db, business['id']) or dict(business)
+        choice = calendar.parse_choice(text)
+        if choice and calendar.connected(full):
+            offer = calendar.latest_offer(db, person['id'])
+            if offer and 1 <= choice <= len(offer['slots']):
+                try:
+                    booked = calendar.book(db, full, person, offer['slots'][choice - 1]['token'],
+                                           settings=settings, client=google, now=now_utc)
+                except calendar.Disconnected:
+                    booked = None
+                    move = BOOK_MEETING
+                else:
+                    move = MEETING_BOOKED if booked else BOOK_MEETING
+                analysis = dict(ANALYSIS_FIELDS)
+                return move, compose_reply(
+                    full, person, text, analysis, move, llm=llm, settings=settings, google=google,
+                    now_utc=now_utc, strict=strict)
     analysis = dict(ANALYSIS_FIELDS)
     if llm is not None or available(settings, business['id']):
         try:
@@ -746,8 +767,10 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
         analysis['wants_meeting'] = True
     if analysis['hostile']:
         return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
-    move = decide(analysis, sent_moves, business)
-    return move, compose_reply(business, person, text, analysis, move, llm=llm, settings=settings, strict=strict)
+    move = decide(analysis, sent_moves, full)
+    return move, compose_reply(
+        full, person, text, analysis, move, llm=llm, settings=settings, google=google,
+        now_utc=now_utc, strict=strict)
 
 
 def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None,

@@ -382,3 +382,102 @@ def test_migration_007_keeps_existing_messages(tmp_path):
     assert "007_chat_channel.sql" not in applied
     assert channel_file.read_text().count("COMMIT") == 0
     assert Path(channel_file).read_text().count("COMMIT") == 0
+
+
+def _meeting_ask(system, user, *, schema=None, purpose, business_id, **kwargs):
+    if purpose == "sales_analysis":
+        return dict(outreach.ANALYSIS_FIELDS, problem="missed calls",
+                    desired_outcome="a time to talk", wants_meeting=True)
+    return {"body": "Here are the next times that work."}
+
+
+def _freeze_calendar(monkeypatch):
+    from datetime import datetime as wall
+
+    fixed = wall(2026, 11, 23, 13, 0, tzinfo=timezone.utc)
+
+    class Frozen(wall):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed if tz is None else fixed.astimezone(tz)
+
+    monkeypatch.setattr("app.calendar.datetime", Frozen)
+    return fixed
+
+
+def _busy_at(settings, business_id, person_id, start, end):
+    with connect(settings.db_path) as db:
+        db.execute(
+            "INSERT INTO meetings(id,business_id,person_id,status,created_at,starts_at,ends_at,timezone) "
+            "VALUES (?,?,?,'booked',?,?,?,?)",
+            ("meet-taken", business_id, person_id, now(), start.astimezone(timezone.utc).isoformat(),
+             end.astimezone(timezone.utc).isoformat(), "America/New_York"))
+
+
+def test_chat_offers_the_same_slots_as_a_letter_and_books_one(client, settings, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from app import calendar
+    from test_calendar import FakeGoogle, attach
+
+    business, person, token = open_chat(settings, client)
+    attach(settings, business["id"], calendar_duration_min=60, calendar_buffer_min=0)
+    fixed = _freeze_calendar(monkeypatch)
+    google = FakeGoogle()
+    monkeypatch.setattr("app.calendar.httpx.Client", lambda *args, **kwargs: google)
+    monkeypatch.setattr(llm, "ask", _meeting_ask)
+    monkeypatch.setattr(chat, "PERSON_GAP", timedelta(0))
+    add_message(settings, person["id"], "out", "So I have it right?", move="confirm_need")
+    ny = ZoneInfo("America/New_York")
+    with connect(settings.db_path) as db:
+        biz = calendar.load_business(db, business["id"])
+    open_before = calendar.open_slots(biz, [], now=fixed, count=3)
+    taken = open_before[0]
+    _busy_at(settings, business["id"], person["id"], taken["start"], taken["end"])
+    with connect(settings.db_path) as db:
+        expected = calendar.open_slots(biz, calendar.booked_busy(db, biz), now=fixed, count=3)
+    page = client.get("/c/" + token)
+    sig = re.search('name="sig" value="([^"]+)"', page.text)[1]
+    offered = client.post("/c/" + token + "/messages", data={"sig": sig, "text": "Can we schedule a call?"})
+    body = unescape(offered.text)
+    assert offered.status_code == 200
+    assert taken["label"] not in body
+    assert "9:00 AM" not in body
+    assert all(slot["label"] in body for slot in expected)
+    assert body.count("/book/") == len(expected)
+    letter = outreach.compose_reply(
+        biz, person, "Can we schedule a call?",
+        dict(outreach.ANALYSIS_FIELDS, wants_meeting=True), outreach.BOOK_MEETING,
+        llm=_meeting_ask, settings=settings, google=google, now_utc=fixed)
+    assert all(slot["label"] in letter for slot in expected)
+    assert taken["label"] not in letter
+    with connect(settings.db_path) as db:
+        stored = {row[0] for row in db.execute("SELECT token FROM calendar_book_links")}
+    assert all(url.rsplit("/", 1)[-1] in stored for url in re.findall(r"https://testserver/book/\S+", body))
+    booked = client.post("/c/" + token + "/messages", data={"sig": sig, "text": "1"})
+    assert "You are booked" in unescape(booked.text)
+    with connect(settings.db_path) as db:
+        rows = db.execute(
+            "SELECT starts_at FROM meetings WHERE business_id=? AND id!='meet-taken'",
+            (business["id"],)).fetchall()
+    assert len(rows) == 1
+    assert rows[0][0].startswith(expected[0]["start"].astimezone(timezone.utc).isoformat()[:19])
+
+
+def test_chat_hides_booking_when_the_calendar_is_not_connected(client, settings, monkeypatch):
+    business, person, token = open_chat(settings, client)
+    monkeypatch.setattr(llm, "ask", _meeting_ask)
+    monkeypatch.setattr(chat, "PERSON_GAP", timedelta(0))
+    add_message(settings, person["id"], "out", "So I have it right?", move="confirm_need")
+    page = client.get("/c/" + token)
+    sig = re.search('name="sig" value="([^"]+)"', page.text)[1]
+    offered = client.post("/c/" + token + "/messages", data={"sig": sig, "text": "Can we schedule a call?"})
+    body = unescape(offered.text)
+    assert "/book/" not in body
+    assert "Calendar disconnected" not in body
+    assert "Calendar booking will appear" not in body
+    chosen = client.post("/c/" + token + "/messages", data={"sig": sig, "text": "1"})
+    assert "You are booked" not in unescape(chosen.text)
+    with connect(settings.db_path) as db:
+        assert db.execute("SELECT COUNT(*) FROM meetings WHERE business_id=?", (business["id"],)).fetchone()[0] == 0
+

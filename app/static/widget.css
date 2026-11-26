@@ -13,7 +13,6 @@
 .notice{margin:0;color:#958f83;font-size:13px}
 .pay{display:none;margin:4px 12px 0;text-align:center;background:var(--accent,#ff4d1a);color:#070604;text-decoration:none;border-radius:6px;padding:10px;font-weight:600;font-size:14px}
 .pay:not([hidden]){display:block}
-.book{display:none;margin:0 12px;color:#958f83;font-size:13px}
 .form{display:flex;gap:8px;padding:10px 12px 12px;border-top:1px solid #282622;flex-shrink:0}
 textarea{flex:1;min-height:44px;max-height:96px;resize:vertical;border-radius:8px;border:1px solid #282622;background:#181613;color:#f3ead7;padding:8px;font:14px/1.4 system-ui,sans-serif}
 .form button{background:var(--accent,#ff4d1a);color:#070604;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}
