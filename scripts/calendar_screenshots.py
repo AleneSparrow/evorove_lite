@@ -5,7 +5,7 @@ import sys
 import tempfile
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,10 @@ from app.settings import Settings, encrypt_secret
 from test_calendar import FakeGoogle
 
 OUTPUT = ROOT / 'docs' / 'screenshots'
-START = datetime(2026, 11, 25, 15, tzinfo=timezone.utc)
+NY = timezone(timedelta(hours=-5))
+NOW = datetime(2026, 11, 30, 9, 0, tzinfo=NY)  # Monday, after the 26 Nov screenshot date
+MEETING_START = datetime(2026, 11, 30, 12, 0, tzinfo=NY)
+MEETING_END = MEETING_START + timedelta(minutes=30)
 
 
 def _server(tmp):
@@ -82,26 +85,38 @@ def _seed_connected(settings, bid):
              30, 15, bid))
 
 
+def _insert_person(db, bid, pid, name, email, company):
+    db.execute(
+        '''INSERT INTO people(id,business_id,name,email,company,role,us_state,pain,
+           evidence_quote,source_url,stage,created_at,updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+        (pid, bid, name, email, company, 'Owner', 'NY',
+         'Front desk returns calls two days late', 'we call people back on Thursdays',
+         'https://clinic.example/about', 'in_progress', now(), now()))
+
+
 def _seed_person(settings, bid):
     pid = 'person-shot'
     with connect(settings.db_path) as db:
+        _insert_person(db, bid, 'person-busy', 'Alex Cole', 'alex@other.example', 'Cole Dental')
         db.execute(
-            '''INSERT INTO people(id,business_id,name,email,company,role,us_state,pain,
-               evidence_quote,source_url,stage,created_at,updated_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-            (pid, bid, 'Dana Reed', 'dana@clinic.example', 'Reed Dental', 'Owner', 'NY',
-             'Front desk returns calls two days late', 'we call people back on Thursdays',
-             'https://clinic.example/about', 'in_progress', now(), now()))
+            '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone)
+               VALUES (?,?,?,?,?,?,?,?)''',
+            ('meet-busy', bid, 'person-busy', 'booked', now(),
+             MEETING_START.astimezone(timezone.utc).isoformat(),
+             MEETING_END.astimezone(timezone.utc).isoformat(), 'America/New_York'))
+        _insert_person(db, bid, pid, 'Dana Reed', 'dana@clinic.example', 'Reed Dental')
         biz = calendar.load_business(db, bid)
         person = dict(db.execute('SELECT * FROM people WHERE id=?', (pid,)).fetchone())
     letter = outreach.compose_reply(
         biz, person, 'Can we meet this week?',
         {**outreach.ANALYSIS_FIELDS, 'wants_meeting': True}, outreach.BOOK_MEETING,
         llm=lambda *args, **kwargs: {'body': 'Here are the next times that work.'},
-        settings=settings, google=FakeGoogle(),
-        now_utc=datetime(2026, 11, 25, 13, tzinfo=timezone.utc))
+        settings=settings, google=FakeGoogle(), now_utc=NOW)
     if 'example.invalid' in letter or '/book/placeholder' in letter:
         raise RuntimeError('slot letter used a placeholder book link')
+    if '12:00 PM' in letter:
+        raise RuntimeError('letter offered a slot already booked in meetings')
     token = letter.split('/book/', 1)[1].split()[0]
     with connect(settings.db_path) as db:
         db.execute(
@@ -110,13 +125,10 @@ def _seed_person(settings, bid):
     return pid, f'{settings.base_url}/book/{token}'
 
 
-def _seed_meeting(settings, bid, pid):
+def _give_dana_the_meeting(settings, pid):
     with connect(settings.db_path) as db:
-        db.execute(
-            '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone)
-               VALUES (?,?,?,?,?,?,?,?)''',
-            ('meet-shot', bid, pid, 'booked', now(), START.isoformat(),
-             START.replace(minute=30).isoformat(), 'America/New_York'))
+        db.execute('UPDATE meetings SET person_id=? WHERE id=?', (pid, 'meet-busy'))
+        db.execute("DELETE FROM people WHERE id='person-busy'")
 
 
 def capture():
@@ -146,7 +158,7 @@ def capture():
                 page.locator('.message.out').first.wait_for()
                 page.locator('.message.out').first.screenshot(
                     path=str(OUTPUT / 'calendar-slot-offer.png'))
-                _seed_meeting(settings, bid, pid)
+                _give_dana_the_meeting(settings, pid)
                 page.goto(base + '/app?person=' + pid)
                 page.locator('.meeting-booked').first.wait_for()
                 page.screenshot(path=str(OUTPUT / 'calendar-meeting-booked.png'), full_page=True)
