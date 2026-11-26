@@ -10,14 +10,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'tests'))
 
 import uvicorn
 from playwright.sync_api import sync_playwright
 
-from app import calendar
+from app import calendar, outreach
 from app.db import connect, now
 from app.main import create_app
 from app.settings import Settings, encrypt_secret
+from test_calendar import FakeGoogle
 
 OUTPUT = ROOT / 'docs' / 'screenshots'
 START = datetime(2026, 11, 25, 15, tzinfo=timezone.utc)
@@ -74,13 +76,14 @@ def _seed_connected(settings, bid):
     with connect(settings.db_path) as db:
         db.execute(
             '''UPDATE businesses SET calendar_connected=1, google_refresh_token_enc=?,
-               google_calendar_id=?, google_calendar_summary=?, calendar_timezone=? WHERE id=?''',
-            (encrypt_secret(settings, 'refresh-shot'), 'primary', 'Work', 'America/New_York', bid))
+               google_calendar_id=?, google_calendar_summary=?, calendar_timezone=?,
+               calendar_duration_min=?, calendar_buffer_min=? WHERE id=?''',
+            (encrypt_secret(settings, 'refresh-shot'), 'primary', 'Work', 'America/New_York',
+             30, 15, bid))
 
 
 def _seed_person(settings, bid):
     pid = 'person-shot'
-    slot = f'{START.isoformat()}|{START.replace(hour=16).isoformat()}'
     with connect(settings.db_path) as db:
         db.execute(
             '''INSERT INTO people(id,business_id,name,email,company,role,us_state,pain,
@@ -89,16 +92,22 @@ def _seed_person(settings, bid):
             (pid, bid, 'Dana Reed', 'dana@clinic.example', 'Reed Dental', 'Owner', 'NY',
              'Front desk returns calls two days late', 'we call people back on Thursdays',
              'https://clinic.example/about', 'in_progress', now(), now()))
-        link = calendar.issue_book_link(db, settings, bid, pid, slot)
-        body = (
-            'Here are the next times that work. Reply with 1, 2 or 3, or open a link to confirm.\n\n'
-            f'1. Wed 25 Nov, 10:00 AM–11:00 AM EST\n{link}\n'
-            '2. Wed 25 Nov, 11:00 AM–12:00 PM EST\nhttps://example.invalid/book/placeholder'
-        )
+        biz = calendar.load_business(db, bid)
+        person = dict(db.execute('SELECT * FROM people WHERE id=?', (pid,)).fetchone())
+    letter = outreach.compose_reply(
+        biz, person, 'Can we meet this week?',
+        {**outreach.ANALYSIS_FIELDS, 'wants_meeting': True}, outreach.BOOK_MEETING,
+        llm=lambda *args, **kwargs: {'body': 'Here are the next times that work.'},
+        settings=settings, google=FakeGoogle(),
+        now_utc=datetime(2026, 11, 25, 13, tzinfo=timezone.utc))
+    if 'example.invalid' in letter or '/book/placeholder' in letter:
+        raise RuntimeError('slot letter used a placeholder book link')
+    token = letter.split('/book/', 1)[1].split()[0]
+    with connect(settings.db_path) as db:
         db.execute(
             "INSERT INTO messages(id,person_id,direction,subject,body,move,created_at) VALUES (?,?,?,?,?,?,?)",
-            ('msg-slots', pid, 'out', 'Re: times', body, 'book_meeting', now()))
-    return pid, link
+            ('msg-slots', pid, 'out', 'Re: times', letter, 'book_meeting', now()))
+    return pid, f'{settings.base_url}/book/{token}'
 
 
 def _seed_meeting(settings, bid, pid):
@@ -107,7 +116,7 @@ def _seed_meeting(settings, bid, pid):
             '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone)
                VALUES (?,?,?,?,?,?,?,?)''',
             ('meet-shot', bid, pid, 'booked', now(), START.isoformat(),
-             START.replace(hour=16).isoformat(), 'America/New_York'))
+             START.replace(minute=30).isoformat(), 'America/New_York'))
 
 
 def capture():
