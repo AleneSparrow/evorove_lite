@@ -57,14 +57,6 @@
       return parts.join("&");
     }
 
-    function escapeHtml(value) {
-      return String(value == null ? "" : value)
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
     ready(function () {
       loadVisitor();
       var xhr = new XMLHttpRequest();
@@ -113,6 +105,7 @@
         '.form{display:flex;gap:8px;padding:10px 12px 12px;border-top:1px solid #282622}' +
         'textarea{flex:1;min-height:44px;max-height:96px;resize:vertical;border-radius:8px;border:1px solid #282622;background:#181613;color:#f3ead7;padding:8px;font:14px/1.4 system-ui,sans-serif}' +
         '.form button{background:var(--accent,#ff4d1a);color:#070604;border:0;border-radius:6px;padding:0 14px;font-weight:600;cursor:pointer}' +
+        '.typing{margin:0;padding:0 12px 8px;color:#958f83;font-size:13px}' +
         '.form button:disabled{opacity:.45;cursor:not-allowed}' +
         '.launcher{width:56px;height:56px;border-radius:999px;border:0;background:var(--accent,#ff4d1a);color:#070604;font-size:22px;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.25)}' +
         '.foot{margin:0;padding:0 12px 10px;font-size:11px;color:#958f83}' +
@@ -124,6 +117,7 @@
         '<div class="thread" aria-live="polite"></div>' +
         '<a class="pay" hidden target="_blank" rel="noopener noreferrer">Continue to payment</a>' +
         '<p class="book">Calendar booking will appear here when connected.</p>' +
+        '<p class="typing" hidden></p>' +
         '<form class="form"><label class="visually-hidden" style="position:absolute;width:1px;height:1px;overflow:hidden">Message</label>' +
         '<textarea maxlength="2000" required placeholder="Write a message"></textarea>' +
         '<button type="submit">Send</button></form>' +
@@ -139,6 +133,8 @@
       var form = shadow.querySelector("form");
       var box = shadow.querySelector("textarea");
       var send = shadow.querySelector(".form button");
+      var typing = shadow.querySelector(".typing");
+      typing.textContent = state.sender + " is typing…";
       var pay = shadow.querySelector(".pay");
       var book = shadow.querySelector(".book");
       var launcher = shadow.querySelector(".launcher");
@@ -183,12 +179,14 @@
         var text = box.value.trim();
         if (!text) return;
         send.disabled = true;
+        typing.hidden = false;
         request("/widget/messages", formBody({
           key: key,
           text: text,
           visitor: state.visitor
         }), function (status, payload) {
           send.disabled = false;
+          typing.hidden = true;
           if (payload && payload.ok) box.value = "";
           if (payload) render(payload);
         });

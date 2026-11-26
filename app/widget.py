@@ -1,6 +1,5 @@
 """Public website chat. One key, one visitor thread, the same sales brain as email."""
 import hashlib
-import hmac
 import re
 import secrets
 import sqlite3
@@ -11,7 +10,7 @@ from uuid import uuid4
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import billing, notify, outreach
+from . import billing, chat, notify, outreach
 from .db import connect, now
 
 SALT = 'evorove:widget:v1'
@@ -26,15 +25,20 @@ SOURCE = 'website-chat'
 CLOSED = "Understood. I'll leave it there."
 WAIT = 'Please wait a moment before sending another message.'
 LENGTH = 'Write a message between 1 and 2000 characters.'
+PAUSED = chat.PAUSED
 UNAVAILABLE = 'unavailable'
 EMAIL_RE = re.compile(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}\b', re.I)
 ACCENT_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
 HOST_RE = re.compile(r'^[A-Za-z0-9.-]+(?::\d{1,5})?$')
 
 
+def ai_ready(settings, business_id):
+    return chat.ai_ready(settings, business_id)
+
+
 def reply_fn(business, person, message_row, *, settings=None):
-    """Sales brain lives in outreach. Tests replace this function."""
-    return outreach.next_reply(business, person, message_row, settings=settings)
+    """Same brain as the signed chat page. Tests may replace this function."""
+    return chat.reply_fn(business, person, message_row, settings)
 
 
 def snippet(settings, key):
@@ -302,11 +306,11 @@ def accept(settings, origin, ip, fields):
     business = _gate(settings, origin, key)
     if not business:
         return 403, {'ok': False, 'error': UNAVAILABLE}, None
-    if _rate_hit(settings, ip, key):
-        return 429, {'ok': False, 'error': 'wait', 'notice': WAIT}, business
     text = str(fields.get('text') or '').strip()
     if not 1 <= len(text) <= TEXT_MAX:
         return 400, {'ok': False, 'error': 'length', 'notice': LENGTH}, business
+    if _rate_hit(settings, ip, key):
+        return 429, {'ok': False, 'error': 'wait', 'notice': WAIT}, business
     email = _email_in(str(fields.get('email') or '')) or _email_in(text)
     created = False
     person = _person_from_token(settings, business['id'], str(fields.get('visitor') or ''))
@@ -334,17 +338,19 @@ def accept(settings, origin, ip, fields):
         return 200, _payload(settings, business, person, token, CLOSED, closed=True), business
     with connect(settings.db_path) as db:
         inbound = _insert(db, person['id'], 'in', text, None)
-    move, body = reply_fn(business, person, inbound, settings=settings)
-    reply = ' '.join(str(body or '').split())
-    if not reply:
-        reply = outreach.SAFE_FALLBACK.get(move) or outreach.SAFE_FALLBACK[outreach.ASK_DISCOVERY]
+    status, move, body = chat.generate(settings, business, person, inbound, reply=reply_fn)
+    if status == 'pause':
+        return 200, _payload(settings, business, person, token, PAUSED), business
+    if status == 'fail':
+        with connect(settings.db_path) as db:
+            db.execute('UPDATE messages SET reply_processed=0 WHERE id=?', (inbound['id'],))
+        notify.chat_reply_failed(settings, business, person)
+        return 200, _payload(settings, business, person, token, PAUSED), business
     label = str(move or '').strip()[:64] or None
     payment_url = None
     stage = 'offer_made' if move == outreach.OFFER else None
     with connect(settings.db_path) as db:
-        _insert(db, person['id'], 'out', reply, label)
-        if move == outreach.END_CONTACT:
-            pass
+        _insert(db, person['id'], 'out', body, label)
         if stage:
             db.execute('UPDATE people SET stage=?,last_move=?,updated_at=? WHERE id=?',
                        (stage, label, now(), person['id']))

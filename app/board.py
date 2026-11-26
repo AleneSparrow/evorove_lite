@@ -37,7 +37,10 @@ def person(settings, business_id, person_id):
         messages = [dict(item) for item in db.execute('SELECT * FROM messages WHERE person_id=? ORDER BY created_at,id', (person_id,))]
     result = dict(row)
     result['messages'] = messages
+    result['website_chat'] = result['source_url'] == 'website-chat'
     result['owner_supplied'] = result['source_url'] == 'owner'
+    if (result.get('email') or '').endswith('.invalid'):
+        result['email'] = ''
     for key in ('source_url', 'website'):
         if urlparse(result.get(key) or '').scheme not in {'http', 'https'}:
             result[key] = None
@@ -103,6 +106,12 @@ def save_settings(settings, business_id, fields):
     except ValueError:
         raise HTTPException(400, 'Invalid daily cap or mail port') from None
     values['outreach_paused'] = int(fields.get('outreach_paused') == 'on')
+    if 'widget_sites' in fields:
+        from . import widget
+        values['widget_sites'] = widget.sites_text(fields.get('widget_sites', ''))
+        values['widget_enabled'] = int(fields.get('widget_enabled') == 'on')
+        values['widget_notify'] = int(fields.get('widget_notify') == 'on')
+        values['widget_accent'] = widget.accent_value(fields.get('widget_accent'))
     for protocol in ('smtp', 'imap'):
         password = fields.get(protocol + '_password', '')
         if password:
