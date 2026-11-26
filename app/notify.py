@@ -125,6 +125,31 @@ def trial_ending(settings, business, current=None):
     return True
 
 
+def calendar_reconnect(settings, business_id):
+    """One Resend note when Google Calendar stops working. Never mention it to the buyer."""
+    with connect(settings.db_path) as db:
+        if db.execute("SELECT 1 FROM log WHERE business_id=? AND event='calendar_reconnect_needed'",
+                      (business_id,)).fetchone():
+            return False
+        db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'calendar_reconnect_needed','',?)",
+                   (business_id, now()))
+        owner = db.execute(
+            "SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at,id LIMIT 1",
+            (business_id,)).fetchone()
+    if not owner:
+        return False
+    url = settings.base_url.rstrip('/') + '/app/settings'
+    body = 'Evorove can no longer check your Google Calendar.\n\nOpen Settings and connect it again:\n' + url + '\n'
+    try:
+        return system_email(settings, owner['email'], 'Reconnect your calendar', body)
+    except Exception:
+        with connect(settings.db_path) as db:
+            db.execute(
+                "INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'calendar_reconnect_mail_failed','System SMTP delivery failed',?)",
+                (business_id, now()))
+        return False
+
+
 def new_chat(settings, business, person, *, send=None):
     """Tell the owner a visitor started a website chat. Never include message text."""
     if not int(business.get('widget_notify') or 0):

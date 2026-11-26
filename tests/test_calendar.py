@@ -432,3 +432,68 @@ def test_book_meeting_letter_reply_prompt_follows_slot_count(cal_settings, monke
     assert 'Reply with 1 or 2, or open a link to confirm.' in letter
     assert '1, 2 or 3' not in letter
     assert letter.count('/book/') == 2
+
+
+def test_revoked_calendar_stays_out_of_buyer_text(client, settings, monkeypatch):
+    from app import notify, widget
+    from app.keys import store
+    from test_app import add_person
+
+    signup(client)
+    bid = business(settings)['id']
+    store(settings, bid, 'sk-ant-test-xxxx')
+    pid = add_person(settings, bid)
+    attach(settings, bid)
+    mailed = []
+
+    def capture(settings_, recipient, subject, body):
+        mailed.append((recipient, subject, body))
+        return True
+
+    monkeypatch.setattr(notify, 'system_email', capture)
+    google = FakeGoogle(refresh_status=401)
+
+    def fake_ask(system, user, *, purpose, business_id, schema=None, **kwargs):
+        if purpose == 'sales_analysis':
+            return dict(outreach.ANALYSIS_FIELDS, problem='hiring', desired_outcome='faster replies',
+                        wants_meeting=True)
+        return {'body': 'Here are the next times that work.'}
+
+    monkeypatch.setattr('app.llm.ask', fake_ask)
+    with connect(settings.db_path) as db:
+        full = calendar.load_business(db, bid)
+        person = dict(db.execute('SELECT * FROM people WHERE id=?', (pid,)).fetchone())
+        db.execute(
+            "INSERT INTO messages(id,person_id,direction,body,move,created_at) VALUES (?,?,?,?,?,?)",
+            ('confirm-1', pid, 'out', 'So I have it right?', 'confirm_need', now()))
+    letter = outreach.compose_reply(
+        full, person, 'Can we schedule a call?',
+        dict(outreach.ANALYSIS_FIELDS, wants_meeting=True), outreach.BOOK_MEETING,
+        settings=settings, google=google)
+    attach(settings, bid)
+    move, chat_body = outreach.next_reply(
+        full, person, {'body': 'Can we schedule a call?', 'channel': 'chat'},
+        settings=settings, google=FakeGoogle(refresh_status=401))
+    key = widget.ensure_key(settings, bid)
+    with connect(settings.db_path) as db:
+        db.execute('UPDATE businesses SET widget_enabled=1, widget_sites=? WHERE id=?', ('shop.example', bid))
+    widget.accept(settings, 'https://shop.example', '203.0.113.40',
+                  {'key': key, 'text': 'Can we schedule a call?'})
+    with connect(settings.db_path) as db:
+        outgoing = [row[0] for row in db.execute(
+            "SELECT body FROM messages WHERE direction='out'")]
+    outgoing.extend((letter, chat_body))
+    assert all('Calendar disconnected' not in text for text in outgoing)
+    assert outreach.CALENDAR_HOLD in letter
+    assert outreach.CALENDAR_HOLD in chat_body
+    assert '/book/' not in letter and '/book/' not in chat_body
+    assert mailed == [('owner@example.com', 'Reconnect your calendar', mailed[0][2])]
+    assert 'Calendar disconnected' not in mailed[0][2]
+    page = client.get('/app/settings')
+    assert 'Reconnect your calendar' in page.text
+    outreach.compose_reply(
+        full, person, 'Can we schedule a call?',
+        dict(outreach.ANALYSIS_FIELDS, wants_meeting=True), outreach.BOOK_MEETING,
+        settings=settings, google=FakeGoogle(refresh_status=401))
+    assert len(mailed) == 1
+

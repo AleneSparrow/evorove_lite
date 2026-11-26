@@ -371,6 +371,9 @@ def revoke(db, biz, settings=None, client=None):
         except httpx.HTTPError:
             pass
     _mark_disconnected(db, biz['id'] if biz else None)
+    if biz:
+        db.execute("DELETE FROM log WHERE business_id=? AND event='calendar_reconnect_needed'", (biz['id'],))
+        db.commit()
 
 
 def _mark_disconnected(db, business_id):
@@ -392,6 +395,7 @@ def save_connection(db, biz, tokens, settings=None, client=None):
     db.execute(
         'UPDATE businesses SET google_refresh_token_enc=?, calendar_connected=1 WHERE id=?',
         (encrypted, biz['id']))
+    db.execute("DELETE FROM log WHERE business_id=? AND event='calendar_reconnect_needed'", (biz['id'],))
     db.commit()
     updated = dict(db.execute('SELECT * FROM businesses WHERE id=?', (biz['id'],)).fetchone())
     calendars = list_calendars(db, updated, settings=settings, client=client)
@@ -588,8 +592,16 @@ def settings_view(db, biz, settings):
             full = load_business(db, biz['id'])
             calendars = list_calendars(db, full, settings=settings)
         except Disconnected:
-            notice = 'Calendar disconnected'
+            from .notify import calendar_reconnect
+            calendar_reconnect(settings, biz['id'])
+            notice = 'Reconnect your calendar'
             biz = {**dict(biz), 'calendar_connected': 0}
+    if biz and not connected(biz) and not notice:
+        pending = db.execute(
+            "SELECT 1 FROM log WHERE business_id=? AND event='calendar_reconnect_needed'",
+            (biz['id'],)).fetchone()
+        if pending:
+            notice = 'Reconnect your calendar'
     days = set((biz.get('calendar_work_days') or '0,1,2,3,4').split(','))
     return {
         'google_configured': configured(settings),

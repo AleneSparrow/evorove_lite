@@ -113,6 +113,8 @@ SAFE_FALLBACK = {
     MEETING_BOOKED: 'You are booked. A calendar invitation is on its way.',
 }
 
+CALENDAR_HOLD = 'Let me check my calendar and get back to you with a time.'
+
 ANALYSIS_FIELDS = {'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
                    'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False}
 ANALYSIS_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': sorted(ANALYSIS_FIELDS), 'properties': {
@@ -305,9 +307,11 @@ def _with_slots(body, move, business, person, settings, google, now_utc):
         try:
             slots = calendar.offer_slots(db, full, person, settings=settings, client=google, now=now_utc)
         except calendar.Disconnected:
-            return body + '\n\nCalendar disconnected. Write back and we will follow up.'
+            from .notify import calendar_reconnect
+            calendar_reconnect(settings, business['id'])
+            return CALENDAR_HOLD
         if slots is None:
-            return body + '\n\nCalendar disconnected. Write back and we will follow up.'
+            return CALENDAR_HOLD
         if not slots:
             return body + '\n\nI do not have an open time in the next two weeks. Write back and I will check again.'
         body = _apply_slot_choice(body, len(slots))
@@ -744,8 +748,9 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
                     booked = calendar.book(db, full, person, offer['slots'][choice - 1]['token'],
                                            settings=settings, client=google, now=now_utc)
                 except calendar.Disconnected:
-                    booked = None
-                    move = BOOK_MEETING
+                    from .notify import calendar_reconnect
+                    calendar_reconnect(settings, full['id'])
+                    return BOOK_MEETING, _sign(full, CALENDAR_HOLD)
                 else:
                     move = MEETING_BOOKED if booked else BOOK_MEETING
                 analysis = dict(ANALYSIS_FIELDS)
@@ -793,8 +798,11 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
                     booked = calendar.book(db, full, person, offer['slots'][choice - 1]['token'],
                                            settings=settings, client=google, now=now_utc)
                 except calendar.Disconnected:
-                    booked = None
-                    move = BOOK_MEETING
+                    from .notify import calendar_reconnect
+                    calendar_reconnect(settings, full['id'])
+                    analysis = dict(ANALYSIS_FIELDS)
+                    return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+                                       analysis, BOOK_MEETING, send, llm, now_utc, google, thread_id)
                 else:
                     move = MEETING_BOOKED if booked else BOOK_MEETING
                 analysis = dict(ANALYSIS_FIELDS)

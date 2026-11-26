@@ -82,7 +82,8 @@
 <section class="calendar-settings">
 <h2>Calendar</h2>
 {% if request.query_params.get('calendar') == 'connected' %}<p role="status">Google Calendar connected.</p>{% endif %}
-{% if request.query_params.get('calendar') == 'disconnected' or calendar_notice %}<p role="status">Calendar disconnected</p>{% endif %}
+{% if calendar_notice %}<p role="status">{{ calendar_notice }}</p>{% endif %}
+{% if request.query_params.get('calendar') == 'disconnected' and not calendar_notice %}<p role="status">Calendar disconnected</p>{% endif %}
 {% if not google_configured %}<p>Google Calendar is not configured on this server.</p>
 {% elif not business.calendar_connected %}<p>Connect Google Calendar so Evorove can offer free times and book them.</p><a class="button" href="/app/settings/calendar/connect">Connect Google Calendar</a>
 {% else %}<p>Connected{% if business.google_calendar_summary %} · {{ business.google_calendar_summary }}{% endif %}.</p>
