@@ -197,7 +197,8 @@ body:has(.app-header) main{padding-top:24px}
 .card span,.card small,.card p{color:var(--muted);font-size:13px}
 .card p{margin:6px 0 0}
 .meeting-booked{align-self:flex-start;margin:8px 0 0;padding:4px 10px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:12px;font-weight:600;line-height:1.2;white-space:nowrap}
-.card .meeting-booked,.card .meeting-booked time{margin:0;display:inline-flex;align-items:center;min-height:24px;color:var(--on-accent);font-size:12px;overflow-wrap:normal;white-space:nowrap}
+.card .meeting-booked{margin:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:6px 10px;max-width:100%;box-sizing:border-box;color:var(--on-accent);font-size:11px;line-height:1.25;overflow-wrap:normal;word-break:normal;white-space:nowrap}
+.card .meeting-booked time{display:block;color:var(--on-accent);font-size:11px;white-space:nowrap}
 .empty{color:var(--muted);font-size:13px}
 #person-pane{width:min(360px,100%);flex-shrink:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px;min-height:280px;overflow-wrap:anywhere}
 #person-pane h2,.person h2{font-size:32px;line-height:1;margin-bottom:8px}
