@@ -1,0 +1,31 @@
+{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Results · Evorove{% endblock %}{% block content %}
+<div class="page-heading"><div><p class="eyebrow hot">Results</p><h1>{{ business.name }}</h1><p class="muted">How many people you added, who replied, and what turned into money.</p></div>
+<nav class="results-periods" aria-label="Period">{% for key, label in periods %}<a href="/dashboard?period={{ key }}" {% if period == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav></div>
+{% if empty %}
+<section class="results-empty" role="status"><p>No activity yet. Add contacts to get started.</p><a class="button" href="/app/contacts">Add contacts</a></section>
+{% else %}
+<section class="results-cards" aria-label="Summary">
+<article class="results-card"><p class="eyebrow">People added</p><strong>{{ people_added }}</strong></article>
+<article class="results-card"><p class="eyebrow">Emails sent</p><strong>{{ emails_sent }}</strong></article>
+<article class="results-card"><p class="eyebrow">Replied</p><strong>{{ replies }}</strong>{% if reply_rate is not none %}<p class="muted">{{ reply_rate }}% of emails sent</p>{% endif %}</article>
+<article class="results-card"><p class="eyebrow">Conversations in progress</p><strong>{{ in_progress }}</strong></article>
+<article class="results-card"><p class="eyebrow">Offers sent</p><strong>{{ offers_sent }}</strong></article>
+<article class="results-card"><p class="eyebrow">Paid</p><strong>{{ payments_count }}</strong><p class="muted">{{ payments_amount }}</p></article>
+{% if calendar_connected %}<article class="results-card"><p class="eyebrow">Meetings booked</p><strong>{{ meetings_booked }}</strong></article>{% endif %}
+</section>
+<section class="results-funnel" aria-label="Funnel"><p class="eyebrow">Funnel</p>
+<ol>{% for step in funnel %}<li><span>{{ step.title }}</span><strong>{{ step.count }}</strong>{% if step.rate is not none %}<small>{{ step.rate }}% of previous</small>{% endif %}</li>{% endfor %}</ol>
+</section>
+<section class="results-sources" aria-label="By source">{% for source in sources %}
+<article><p class="eyebrow">{{ source.label }}</p>
+<ul>
+<li><span>People added</span><strong>{{ source.people_added }}</strong></li>
+<li><span>Emails sent</span><strong>{{ source.emails_sent }}</strong></li>
+<li><span>Replied</span><strong>{{ source.replies }}</strong>{% if source.reply_rate is not none %}<small>{{ source.reply_rate }}% of emails sent</small>{% endif %}</li>
+<li><span>Conversations in progress</span><strong>{{ source.in_progress }}</strong></li>
+<li><span>Offers sent</span><strong>{{ source.offers_sent }}</strong></li>
+<li><span>Paid</span><strong>{{ source.payments_count }}</strong><small>{{ source.payments_amount }}</small></li>
+</ul></article>
+{% endfor %}</section>
+{% endif %}
+{% endblock %}

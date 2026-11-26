@@ -75,6 +75,8 @@ def test_migrations_and_health(client, settings):
         assert applied == files
         assert '008_auth_identities.sql' in applied
         assert '009_trial.sql' in applied
+        assert '010_client_metrics.sql' in applied
+        assert '012_meeting_slot.sql' in applied
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):

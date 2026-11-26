@@ -72,6 +72,30 @@ CREATE TABLE log (id INTEGER PRIMARY KEY AUTOINCREMENT, business_id TEXT, person
 ```
 Changing this schema = new numbered migration + tell the other agents in the PR description.
 
+## Client results (migrations/010_client_metrics.sql)
+`/dashboard` counts from `people`, `messages` (out=sent, in=inbound, move=offer), `payments`, and `meetings`. It does not count `log` — that table stays an operational journal (`sent` / `inbound` / `offer` / `payment_recorded`). `/app/metrics` is unchanged.
+
+`businesses.calendar_connected` INTEGER NOT NULL DEFAULT 0. `0` hides Meetings booked; `1` shows the booked-meeting count. Calendar (task 25) owns connecting the mailbox/calendar and writing rows. Do not insert meetings from the dashboard.
+
+```sql
+CREATE TABLE meetings (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id),
+  person_id TEXT REFERENCES people(id),
+  status TEXT NOT NULL CHECK (status IN ('booked','cancelled')) DEFAULT 'booked',
+  created_at TEXT NOT NULL,
+  starts_at TEXT,
+  ends_at TEXT,
+  timezone TEXT,
+  google_event_id TEXT,
+  meet_link TEXT,
+  location TEXT
+);
+```
+`status`: `booked` (counts on Results; the person card shows “Meeting booked”), `cancelled` (kept for history, not counted, not shown on the card). Calendar writes rows; do not create a second meetings table.
+
+Slot fields (migrations/012_meeting_slot.sql): `starts_at` and `ends_at` are UTC ISO-8601 instants. The card date is `starts_at`. `timezone` is the IANA zone the guest sees. `google_event_id`, `meet_link`, and `location` are set when a Google event exists. Calendar (task 25) owns connecting the calendar and INSERT/UPDATE; keep these columns and statuses.
+
 ## Module interfaces (stable — implement exactly these names)
 ```python
 # search.py

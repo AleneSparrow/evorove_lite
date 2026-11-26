@@ -448,6 +448,11 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
                    " VALUES (?,?,'out',?,?,?,?,?,?)",
                    (message_id, person_id, subject, full, message['Message-ID'],
                     (headers or {}).get('In-Reply-To'), move, now()))
+        db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                   (business['id'], person_id, 'sent', move or '', now()))
+        if (move or '').lower() == 'offer':
+            db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                       (business['id'], person_id, 'offer', move, now()))
         if stage:
             db.execute('UPDATE people SET stage=?,last_move=?,updated_at=? WHERE id=?',
                        (stage, move, now(), person_id))
@@ -581,6 +586,8 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
         db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,created_at)'
                    " VALUES (?,?,'in',?,?,?,?)",
                    (str(uuid4()), person['id'], message['subject'], text, message['message_id'], now()))
+        db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                   (business_id, person['id'], 'inbound', '', now()))
         db.execute('UPDATE people SET updated_at=? WHERE id=?', (now(), person['id']))
     if is_opt_out(text) or HOSTILE.search(text[:500]):
         return stop_contact(settings, business_id, person, 'reply_opt_out')
