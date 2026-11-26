@@ -8,12 +8,13 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import board, calendar
+from app import board, calendar, outreach
 from app.db import connect, migrate, now
 from app.main import create_app
 from app.settings import Settings, encrypt_secret
 from test_core import business, client, form, settings, signup
 from test_guards import make_business, make_person
+from test_outreach import stub_llm
 
 
 NY = ZoneInfo('America/New_York')
@@ -296,3 +297,29 @@ def test_book_page_rate_limits_by_ip(settings):
         assert last.status_code == 429
         other = http.get('/book/missing-other', headers={'CF-Connecting-IP': '203.0.113.10'})
         assert other.status_code == 404
+
+
+def _book_letter(cal_settings, person, biz, *, now=None, google=None, body='Here are the next times that work.'):
+    return outreach.compose_reply(
+        biz, person, 'Can we meet this week?',
+        {**outreach.ANALYSIS_FIELDS, 'wants_meeting': True}, outreach.BOOK_MEETING,
+        llm=stub_llm(body=body), settings=cal_settings, google=google or FakeGoogle(),
+        now_utc=now or datetime(2026, 11, 23, 8, 0, tzinfo=NY))
+
+
+def test_book_meeting_letter_gives_each_slot_a_real_link(cal_settings):
+    make_business(cal_settings)
+    person = make_person(cal_settings)
+    biz = attach(cal_settings, calendar_buffer_min=0, calendar_duration_min=30)
+    letter = _book_letter(cal_settings, person, biz)
+    assert 'example.invalid' not in letter and '/book/placeholder' not in letter
+    links = re.findall(r'https://testserver/book/([A-Za-z0-9_-]+)', letter)
+    numbered = re.findall(r'(?m)^(\d+)\. ', letter)
+    assert links and len(links) == len(numbered) == len(set(links))
+    with connect(cal_settings.db_path) as db:
+        stored = {row[0] for row in db.execute(
+            'SELECT token FROM calendar_book_links WHERE person_id=?', (person['id'],))}
+    assert stored == set(links)
+    for token in links:
+        padding = '=' * (-len(token) % 4)
+        assert len(base64.urlsafe_b64decode(token + padding)) >= 16
