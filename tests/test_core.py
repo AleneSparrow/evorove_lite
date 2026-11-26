@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, billing
-from app.db import connect, migrate, now
+from app.db import ROOT, connect, migrate, now
 from app.main import create_app
 from app.settings import Settings
 
@@ -70,7 +70,9 @@ def test_migrations_and_health(client, settings):
     with connect(settings.db_path) as db:
         assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
-        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 7
+        applied = {name for (name,) in db.execute('SELECT name FROM schema_migrations')}
+        files = {file.name for file in (ROOT / 'migrations').glob('*.sql')}
+        assert applied == files
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
