@@ -36,9 +36,10 @@ def ai_ready(settings, business_id):
     return chat.ai_ready(settings, business_id)
 
 
-def reply_fn(business, person, message_row, *, settings=None):
+def reply_fn(business, person, message_row, *, settings=None, business_id=None):
     """Same brain as the signed chat page. Tests may replace this function."""
-    return chat.reply_fn(business, person, message_row, settings)
+    return chat.reply_fn(business, person, message_row, settings=settings,
+                         business_id=business_id or business["id"])
 
 
 def snippet(settings, key):

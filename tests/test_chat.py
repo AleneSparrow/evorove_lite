@@ -127,8 +127,9 @@ def test_post_stores_chat_and_returns_the_fragment(client, settings, monkeypatch
     business, person, token = open_chat(settings, client)
     calls = []
 
-    def fake_reply(biz, who, message_row):
+    def fake_reply(biz, who, message_row, settings=None, business_id=None):
         calls.append((biz["id"], who["id"], message_row["body"], message_row["channel"]))
+        assert business_id == biz["id"]
         return ("ask_discovery", "Yes. One location, and you can stop when the book is full.")
 
     monkeypatch.setattr(chat, "reply_fn", fake_reply)

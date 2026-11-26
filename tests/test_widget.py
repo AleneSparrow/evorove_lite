@@ -49,8 +49,9 @@ def messages_for(settings, person_id):
 def brain(monkeypatch):
     calls = []
 
-    def fake_reply(biz, who, message_row, *, settings=None):
+    def fake_reply(biz, who, message_row, *, settings=None, business_id=None):
         calls.append((biz['id'], who['id'], message_row['body'], message_row.get('channel')))
+        assert business_id == biz['id']
         return ('ask_discovery', 'Yes. One location, and you can stop when the book is full.')
 
     monkeypatch.setattr(widget, 'reply_fn', fake_reply)
@@ -210,7 +211,7 @@ def test_offer_includes_payment_link(client, settings, monkeypatch):
     signup(client)
     key = enable_widget(settings)
 
-    def offer_reply(biz, who, message_row, *, settings=None):
+    def offer_reply(biz, who, message_row, *, settings=None, business_id=None):
         return ('offer', 'Here is what I can put in front of you.')
 
     monkeypatch.setattr(widget, 'reply_fn', offer_reply)

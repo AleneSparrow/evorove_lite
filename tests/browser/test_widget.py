@@ -18,7 +18,7 @@ def test_widget_on_a_stub_page_sends_and_gets_a_reply(page, live_app, monkeypatc
              'https://pay.example.com/acme', 'Maya Chen', '127.0.0.1'))
     key = widget.ensure_key(settings, db_id(settings))
 
-    def fake_reply(biz, who, message_row, *, settings=None):
+    def fake_reply(biz, who, message_row, *, settings=None, business_id=None):
         return ('ask_discovery', 'Yes. One location, and you can stop when the book is full.')
 
     monkeypatch.setattr(widget, 'reply_fn', fake_reply)
@@ -70,7 +70,7 @@ def test_task_24_screenshots(page, live_app, monkeypatch):
              'https://pay.example.com/acme', 'Maya Chen', '127.0.0.1', '#ff4d1a'))
     key = widget.ensure_key(settings, db_id(settings))
 
-    def fake_reply(biz, who, message_row, *, settings=None):
+    def fake_reply(biz, who, message_row, *, settings=None, business_id=None):
         return ('ask_discovery', 'Yes. One location, and you can stop when the book is full.')
 
     monkeypatch.setattr(widget, 'reply_fn', fake_reply)

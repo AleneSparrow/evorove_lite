@@ -1,6 +1,5 @@
 """One prospect, one thread: email and chat together. No sales logic here."""
 import hmac
-import inspect
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from uuid import uuid4
@@ -28,8 +27,9 @@ def ai_ready(settings, business_id):
     return available(settings, business_id)
 
 
-def reply_fn(business, person, message_row, settings=None):
+def reply_fn(business, person, message_row, settings=None, business_id=None):
     """Sales brain lives in outreach. Tests may replace this function."""
+    business = {**business, "id": business_id or business["id"]}
     return outreach.next_reply(business, person, message_row, settings=settings, strict=True)
 
 
@@ -41,14 +41,7 @@ def generate(settings, business, person, inbound, reply=None):
         return "unready", None, None
     fn = reply or reply_fn
     try:
-        try:
-            params = inspect.signature(fn).parameters
-        except (TypeError, ValueError):
-            params = {}
-        if "settings" in params or any(item.kind is inspect.Parameter.VAR_KEYWORD for item in params.values()):
-            move, body = fn(business, person, inbound, settings=settings)
-        else:
-            move, body = fn(business, person, inbound)
+        move, body = fn(business, person, inbound, settings=settings, business_id=business["id"])
         reply_text = " ".join(str(body or "").split())
         if not reply_text:
             raise RuntimeError("empty chat reply")
