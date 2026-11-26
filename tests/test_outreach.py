@@ -31,7 +31,7 @@ def stub_llm(analysis=None, body=None, error=None):
     """Stands in for llm.ask: one canned answer per purpose."""
     calls = []
 
-    def ask(system, user, *, schema=None, web_search=False, max_uses=5, purpose):
+    def ask(system, user, *, schema=None, web_search=False, max_uses=5, purpose, business_id=None, **_):
         calls.append(purpose)
         if error:
             raise error
@@ -327,12 +327,26 @@ def test_a_reply_continues_the_same_person_and_is_answered_once(settings):
     assert stored[2]['in_reply_to'] == reply['message_id']
     assert smtp.sent[1]['In-Reply-To'] == reply['message_id']
     assert smtp.sent[1]['Subject'].startswith('Re: ')
-    assert llm.calls == ['sales_analysis', 'sales_reply']
+    assert llm.calls == ['contact_extract', 'sales_analysis', 'sales_reply']
+    assert '/c/' not in smtp.bodies[0]
+    assert 'Prefer to reply in chat:' not in smtp.bodies[1]
 
     # The same IMAP message arriving twice is stored and answered once.
     assert outreach.poll_replies('biz-1', settings=settings, send=smtp,
                                  fetch=fake_imap([reply]), llm=llm, now_utc=DAYTIME) == 0
     assert len(messages(settings, person['id'])) == 3
+
+
+def test_a_reply_includes_the_chat_link_only_when_enabled(settings):
+    make_business(settings)
+    person = make_person(settings)
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+    with connect(settings.db_path) as db:
+        db.execute('UPDATE businesses SET widget_chat_link=1 WHERE id=?', ('biz-1',))
+    outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                         fetch=fake_imap([inbound('Tell me more.')]), llm=stub_llm(), now_utc=DAYTIME)
+    assert 'Prefer to reply in chat: https://testserver/c/' in smtp.bodies[-1]
 
 
 def test_a_reply_is_matched_by_sender_when_threading_headers_are_missing(settings):
@@ -523,7 +537,7 @@ def test_a_question_for_a_human_gets_the_servers_own_wording(settings):
                           fetch=fake_imap([inbound('Send me your signed DPA.')]), llm=llm, now_utc=DAYTIME)
     assert outreach.SAFE_FALLBACK[outreach.HANDOFF] in smtp.bodies[-1]
     assert 'sign your DPA' not in smtp.bodies[-1]
-    assert llm.calls == ['sales_analysis']  # a handoff is never phrased by the model
+    assert llm.calls == ['contact_extract', 'sales_analysis']  # a handoff is never phrased by the model
 
 
 def test_a_reply_is_stored_even_when_a_guard_blocks_the_answer(settings):

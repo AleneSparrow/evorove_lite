@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app import board, guards
+from app import board, guards, keys
 from app.db import connect, migrate, now
 from app.settings import Settings, encrypt_password
 
@@ -41,6 +41,7 @@ def make_business(settings, **over):
     with connect(settings.db_path) as db:
         db.execute('INSERT INTO businesses({}) VALUES ({})'.format(
             ','.join(fields), ','.join('?' * len(fields))), tuple(fields.values()))
+    keys.store(settings, fields['id'], 'sk-ant-test-xxxx')
     return fields
 
 
@@ -66,6 +67,12 @@ def add_out_messages(settings, person_id, count, stamp=None, move='greet'):
                        (str(uuid4()), person_id, move, stamp or now()))
 
 
+def test_missing_ai_key_blocks_send(settings):
+    make_business(settings)
+    keys.remove(settings, 'biz-1')
+    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (False, 'ai_key_required')
+
+
 def test_recipient_zone_table():
     assert guards.recipient_zone('CA') == guards.PACIFIC
     assert guards.recipient_zone('california') == guards.PACIFIC
@@ -88,6 +95,17 @@ def test_happy_path_allows_sending(settings):
     make_business(settings)
     make_person(settings)
     assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (True, '')
+
+
+def test_gmail_mailbox_counts_as_configured(settings):
+    make_business(settings, smtp_host=None, smtp_user=None, smtp_password_enc=None,
+                  gmail_address='sales@gmail.com', gmail_status='connected',
+                  gmail_refresh_token_enc=encrypt_password(settings, 'refresh-token'))
+    make_person(settings)
+    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (True, '')
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET gmail_status='reconnect_needed'")
+    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (False, 'mailbox_not_configured')
 
 
 @pytest.mark.parametrize('override,reason', [

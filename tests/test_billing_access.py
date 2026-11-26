@@ -92,7 +92,7 @@ def test_cancelled_deadline_expires_without_expired_webhook_and_resume_clears_it
     assert business(settings)['subscription_ends_at'] is None
 
 
-@pytest.mark.parametrize('status', ['paused', 'past_due', 'unpaid', 'expired', 'on_trial'])
+@pytest.mark.parametrize('status', ['paused', 'past_due', 'unpaid', 'expired'])
 def test_other_statuses_do_not_grant_access(client, settings, status):
     signup(client)
     row = business(settings) | {'subscription_status': status, 'subscription_ends_at': '2099-01-01T00:00:00Z'}

@@ -99,7 +99,11 @@ def can_send(business_id, email, now_utc, *, settings=None, kind='greet'):
             return False, 'unknown_business'
         if business['outreach_paused']:
             return False, 'outreach_paused'
-        if not (business['smtp_host'] and business['smtp_user'] and business['smtp_password_enc']):
+        from .keys import available
+        if not available(settings, business_id):
+            return False, 'ai_key_required'
+        from . import gmail
+        if not gmail.mailbox_ready(business):
             return False, 'mailbox_not_configured'
         if len((business['postal_address'] or '').strip()) < 10:
             return False, 'postal_address_required'
@@ -112,6 +116,11 @@ def can_send(business_id, email, now_utc, *, settings=None, kind='greet'):
         if quiet_now(business, now_utc, recipient_zone(person['us_state'] if person else None)):
             return False, 'quiet_hours'
         day = _owner_day_start(settings, now_utc)
+        if business['subscription_status'] == 'on_trial':
+            from . import billing
+            if billing.trial_sends_used(db, business_id) >= billing.env_int(
+                    settings, 'TRIAL_MAX_SENDS', billing.DEFAULT_TRIAL_SENDS):
+                return False, 'trial_cap'
         if kind == 'greet':
             sent = db.execute("SELECT count(*) FROM messages m JOIN people p ON p.id=m.person_id "
                               "WHERE p.business_id=? AND m.direction='out' AND m.move='greet' AND m.created_at>=?",

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from .db import connect, current_run_id, now
+from .keys import ProviderKeyError, blame, handle_api_error, reason_for, resolve
 from .settings import load
 
 DEFAULT_DAILY = 400_000
@@ -45,10 +46,11 @@ def _number(settings, name, default):
     return max(value, 0)
 
 
-def _spent(settings, run_id):
+def _spent(settings, run_id, business_id):
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     with connect(settings.db_path) as db:
-        daily = db.execute("SELECT COALESCE(SUM(tokens_in + tokens_out), 0) FROM runs WHERE started_at>=?", (start,)).fetchone()[0]
+        daily = db.execute("SELECT COALESCE(SUM(tokens_in + tokens_out), 0) FROM runs WHERE started_at>=? AND business_id IS ?",
+                           (start, business_id)).fetchone()[0]
         current = 0
         if run_id:
             row = db.execute("SELECT tokens_in, tokens_out FROM runs WHERE id=?", (run_id,)).fetchone()
@@ -70,7 +72,7 @@ def _tokens(usage):
     return incoming, int(_field(usage, "output_tokens") or 0)
 
 
-def _charge(settings, purpose, incoming, outgoing):
+def _charge(settings, purpose, incoming, outgoing, business_id):
     run_id = current_run_id.get()
     kind = "".join(char for char in purpose.lower() if char.isalnum() or char == "_")[:40] or "llm"
     with connect(settings.db_path) as db:
@@ -78,7 +80,7 @@ def _charge(settings, purpose, incoming, outgoing):
             db.execute("UPDATE runs SET tokens_in=COALESCE(tokens_in,0)+?, tokens_out=COALESCE(tokens_out,0)+? WHERE id=?", (incoming, outgoing, run_id))
             return
         db.execute("INSERT INTO runs (id,business_id,kind,started_at,finished_at,status,tokens_in,tokens_out) VALUES (?,?,?,?,?,?,?,?)",
-                   (str(uuid4()), None, kind, now(), now(), "ok", incoming, outgoing))
+                   (str(uuid4()), business_id, kind, now(), now(), "ok", incoming, outgoing))
 
 
 def _json_text(text):
@@ -180,14 +182,14 @@ def _matches(schema, value):
     return False
 
 
-def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str) -> dict:
+def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str, business_id: str) -> dict:
     import anthropic
     settings = load()
-    api_key = settings.get("ANTHROPIC_API_KEY")
+    api_key = resolve(settings, business_id)
     model = settings.get("ANTHROPIC_MODEL")
-    if not api_key or not model:
-        _reject(purpose, "ANTHROPIC_API_KEY and ANTHROPIC_MODEL are required", None, "")
-    daily_spent, run_spent = _spent(settings, current_run_id.get())
+    if not model:
+        _reject(purpose, "ANTHROPIC_MODEL is required", None, "")
+    daily_spent, run_spent = _spent(settings, current_run_id.get(), business_id)
     if daily_spent >= _number(settings, "DAILY_TOKEN_BUDGET", DEFAULT_DAILY) or run_spent >= _number(settings, "PER_RUN_TOKEN_BUDGET", DEFAULT_RUN):
         raise BudgetExhausted("token budget is spent")
     messages = [{"role": "user", "content": user}]
@@ -210,6 +212,9 @@ def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool 
                 message = _client(api_key).messages.create(**kwargs)
                 break
             except anthropic.APIStatusError as exc:
+                if blame(exc):
+                    handle_api_error(settings, business_id, exc)
+                    raise ProviderKeyError(reason_for(exc)) from None
                 if exc.status_code not in RETRYABLE or attempt == 2:
                     raise
             except anthropic.APIConnectionError:
@@ -218,7 +223,7 @@ def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool 
             _sleep(delay)
             delay *= 2
         incoming, outgoing = _tokens(_field(message, "usage"))
-        _charge(settings, purpose, incoming, outgoing)
+        _charge(settings, purpose, incoming, outgoing, business_id)
         stop_reason = _field(message, "stop_reason")
         text, chunk = _message_parts(message)
         if chunk:

@@ -1,7 +1,8 @@
 import hashlib
 import hmac
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from math import ceil
 from uuid import uuid4
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
@@ -16,6 +17,8 @@ EVENTS = {"subscription_created", "subscription_updated", "subscription_cancelle
 INVOICES = {"subscription_payment_success", "subscription_payment_recovered", "subscription_payment_failed"}
 ORDERS = {"order_created"}
 STATUSES = {"on_trial", "active", "paused", "past_due", "unpaid", "cancelled", "expired"}
+DEFAULT_TRIAL_SENDS = 30
+DEFAULT_TRIAL_SEARCH_RUNS = 1
 
 
 def utc_date(value):
@@ -27,12 +30,110 @@ def utc_date(value):
         return None
 
 
+def field(row, name, default=None):
+    """Read a column from a mapping or sqlite3.Row."""
+    if row is None or name not in row.keys():
+        return default
+    return row[name]
+
+
 def is_client_zero(business, settings):
     """Evorove selling its own subscription. Pass `settings` (not a bare id) so every
     caller that already has it gets the carve-out for free -- there is no separate
     value to remember to thread through."""
     client_zero_id = settings.get('CLIENT_ZERO_BUSINESS_ID') if settings is not None else ''
     return bool(client_zero_id) and business['id'] == client_zero_id
+
+
+def env_int(settings, name, default):
+    raw = settings.get(name) if settings is not None else None
+    try:
+        value = int(default if raw in (None, '') else raw)
+        return value if value >= 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def trial_keys(email, customer_id):
+    keys = []
+    if email and str(email).strip():
+        keys.append('email:' + str(email).strip().lower())
+    if customer_id not in (None, ''):
+        keys.append('customer:' + str(customer_id).strip())
+    return keys
+
+
+def trial_claimed(db, email=None, customer_id=None):
+    keys = trial_keys(email, customer_id)
+    if not keys:
+        return False
+    placeholders = ','.join('?' * len(keys))
+    return db.execute('SELECT 1 FROM trial_claims WHERE claim_key IN (' + placeholders + ')', keys).fetchone() is not None
+
+
+def claim_trial(db, business_id, email, customer_id):
+    stamp = now()
+    for key in trial_keys(email, customer_id):
+        db.execute('INSERT OR IGNORE INTO trial_claims(claim_key,business_id,claimed_at) VALUES (?,?,?)',
+                   (key, business_id, stamp))
+
+
+def trial_sends_used(db, business_id):
+    return db.execute("SELECT count(*) FROM messages m JOIN people p ON p.id=m.person_id "
+                      "WHERE p.business_id=? AND m.direction='out'", (business_id,)).fetchone()[0]
+
+
+def trial_search_used(db, business_id):
+    return db.execute("SELECT count(*) FROM log WHERE business_id=? AND event='trial_search'",
+                      (business_id,)).fetchone()[0]
+
+
+def trial_limit_text(plan_starts):
+    return 'Trial limit reached. Your plan starts on ' + (plan_starts or 'the billing date') + '.'
+
+
+def trial_view(business, settings, current=None):
+    empty = {'days_left': None, 'limit_reached': False, 'plan_starts': None, 'search_blocked': False}
+    if not business or field(business, 'subscription_status') != 'on_trial':
+        return empty
+    if settings is not None and is_client_zero(business, settings):
+        return empty
+    current = current or datetime.now(timezone.utc)
+    ends = utc_date(field(business, 'trial_ends_at'))
+    seconds = (ends - current).total_seconds() if ends else None
+    days_left = None if seconds is None else (0 if seconds <= 0 else ceil(seconds / 86400))
+    plan_starts = ends.date().isoformat() if ends else None
+    with connect(settings.db_path) as db:
+        sends = trial_sends_used(db, business['id'])
+        searches = trial_search_used(db, business['id'])
+    send_cap = env_int(settings, 'TRIAL_MAX_SENDS', DEFAULT_TRIAL_SENDS)
+    search_cap = env_int(settings, 'TRIAL_MAX_SEARCH_RUNS', DEFAULT_TRIAL_SEARCH_RUNS)
+    search_blocked = searches >= search_cap
+    return {'days_left': days_left, 'limit_reached': sends >= send_cap or search_blocked,
+            'plan_starts': plan_starts, 'search_blocked': search_blocked}
+
+
+def consume_trial_search(settings, business):
+    if field(business, 'subscription_status') != 'on_trial' or is_client_zero(business, settings):
+        return True
+    cap = env_int(settings, 'TRIAL_MAX_SEARCH_RUNS', DEFAULT_TRIAL_SEARCH_RUNS)
+    with connect(settings.db_path) as db:
+        db.execute('BEGIN IMMEDIATE')
+        if trial_search_used(db, business['id']) >= cap:
+            return False
+        db.execute("INSERT INTO log(business_id,event,created_at) VALUES (?,'trial_search',?)",
+                   (business['id'], now()))
+    return True
+
+
+def trial_notice_due(business, current=None):
+    if field(business, 'subscription_status') != 'on_trial':
+        return False
+    ends = utc_date(field(business, 'trial_ends_at'))
+    if not ends:
+        return False
+    delta = ends - (current or datetime.now(timezone.utc))
+    return timedelta(0) < delta <= timedelta(hours=24)
 
 
 def entitled(business, current=None, *, client_zero_id=None, settings=None):
@@ -43,11 +144,15 @@ def entitled(business, current=None, *, client_zero_id=None, settings=None):
         return True
     if client_zero_id and business['id'] == client_zero_id:
         return True
-    if business['subscription_status'] == 'active':
+    current = current or datetime.now(timezone.utc)
+    status = business['subscription_status']
+    if status == 'active':
         return True
+    if status == 'on_trial':
+        ends = utc_date(field(business, 'trial_ends_at'))
+        return ends is None or current < ends
     ends = utc_date(business['subscription_ends_at'])
-    return (business['subscription_status'] == 'cancelled' and ends is not None
-            and (current or datetime.now(timezone.utc)) < ends)
+    return status == 'cancelled' and ends is not None and current < ends
 
 
 def payment_link_for(business, person_id: str) -> str:
@@ -72,12 +177,13 @@ def checkout(settings, user, plan):
         raise HTTPException(503, "Billing is not configured")
     with connect(settings.db_path) as db:
         business = db.execute("SELECT * FROM businesses WHERE id=?", (user["business_id"],)).fetchone()
+        skip_trial = trial_claimed(db, user["email"], business["ls_customer_id"])
     # A cancelled subscription blocks a new checkout only while its paid period lasts: once
     # ends_at has passed, access is closed by time even if subscription_expired never arrived.
     if business["subscription_status"] == "on_trial" or entitled(business):
         raise HTTPException(409, "A subscription already exists")
     body = {"data": {"type": "checkouts", "attributes": {
-        "checkout_options": {"skip_trial": True},
+        "checkout_options": {"skip_trial": skip_trial},
         "checkout_data": {"email": user["email"], "custom": {"business_id": user["business_id"], "plan": plan}},
         "product_options": {"redirect_url": settings.base_url + "/app", "enabled_variants": [int(variant)]}},
         "relationships": {"store": {"data": {"type": "stores", "id": settings.get("LEMONSQUEEZY_STORE_ID")}},
@@ -202,10 +308,28 @@ def webhook(settings, payload, signature):
                 business["subscription_status"] == "cancelled" and not entitled(business))
             if name != "subscription_created" or not lapsed:
                 return
+        customer_id = str(attributes.get("customer_id") or "")
+        owner_email = (owner[0] if owner else "") or ""
+        event_email = str(attributes.get("user_email") or "")
+        same_open_trial = (business["subscription_status"] == "on_trial"
+                           and business["ls_subscription_id"] == subscription)
+        if attributes["status"] == "on_trial" and not same_open_trial and trial_claimed(
+                db, owner_email or event_email, customer_id):
+            db.execute("UPDATE businesses SET ls_customer_id=?,ls_subscription_id=? WHERE id=?",
+                       (customer_id, subscription, business_id))
+            db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'trial_repeat_ignored',?,?)",
+                       (business_id, subscription, now()))
+            return
         ends = utc_date(attributes.get("ends_at")) if attributes["status"] == "cancelled" else None
-        db.execute("UPDATE businesses SET plan=?,subscription_status=?,ls_customer_id=?,ls_subscription_id=?,subscription_ends_at=? WHERE id=?",
-                   (plan, attributes["status"], str(attributes.get("customer_id", "")), subscription,
-                    ends.isoformat() if ends else None, business_id))
+        prior = business["trial_ends_at"] if "trial_ends_at" in business.keys() else None
+        trial_end = utc_date(attributes.get("trial_ends_at")) or utc_date(prior)
+        db.execute("UPDATE businesses SET plan=?,subscription_status=?,ls_customer_id=?,ls_subscription_id=?,subscription_ends_at=?,trial_ends_at=? WHERE id=?",
+                   (plan, attributes["status"], customer_id, subscription,
+                    ends.isoformat() if ends else None,
+                    trial_end.isoformat() if trial_end else None, business_id))
+        if attributes["status"] == "on_trial":
+            claim_trial(db, business_id, owner_email, customer_id)
+            claim_trial(db, business_id, event_email, customer_id)
         db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'billing_applied',?,?)", (business_id, stamp, now()))
 
 

@@ -25,6 +25,7 @@ SYSTEM_SMTP_HOST SYSTEM_SMTP_PORT SYSTEM_SMTP_USER SYSTEM_SMTP_PASSWORD SYSTEM_S
 OPTIONAL_ENV = frozenset({
     'LEGACY_ACCOUNT_SECURITY_ENCRYPTION_KEY', 'EXTRA_ALLOWED_ORIGINS',
     'OPERATOR_NAME', 'OPERATOR_ADDRESS',
+    'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET',
 })
 # Empty operator identity is a warning. It does not fail preflight.
 WARN_IF_EMPTY = frozenset({'OPERATOR_NAME', 'OPERATOR_ADDRESS'})
@@ -34,7 +35,7 @@ SMOKE_REQUESTS = (
     ('/billing/webhook', 'POST', (400, 401)), ('/static/style.css', 'GET', (200,)),
     ('/static/htmx.min.js', 'GET', (200,)),
 )
-TABLES = ('businesses', 'users', 'people', 'messages', 'payments', 'runs', 'billing_events')
+TABLES = ('businesses', 'users', 'people', 'messages', 'payments', 'runs', 'billing_events', 'auth_identities')
 
 
 def env_values(text):

@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import billing, outreach
+from app import billing, llm, outreach
 from app.db import connect, now
 from app.main import create_app
 from app.settings import Settings
@@ -94,6 +94,8 @@ def test_customer_path(monkeypatch, tmp_path):
                 'updated_at': '2026-11-03T10:00:00Z', 'test_mode': True}},
         }
         assert webhook(client, settings, activation).status_code == 200
+        from app.keys import store
+        store(settings, bid, 'sk-ant-test-xxxx')
         assert submit(
             client, '/app/settings', postal_address='12 Main Street, Austin, TX 78701',
             offer_text='Acme installs a documented lead follow-up workflow.',
@@ -142,13 +144,13 @@ def test_customer_path(monkeypatch, tmp_path):
             pytest.xfail('feat/outreach is not merged: first-letter and reply steps are interface stubs')
 
         outreach._SETTINGS = settings
-        def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose):
+        def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose, business_id=None, **_):
             if purpose == 'sales_analysis':
                 return {'problem': 'Slow lead follow-up', 'desired_outcome': 'Faster qualified replies',
                         'objection': '', 'objection_cause': '', 'ready': True,
                         'hostile': False, 'requires_human': False}
             return {'body': 'That makes sense. I can help with the next step.'}
-        monkeypatch.setattr(outreach, 'ask', fake_llm)
+        monkeypatch.setattr(llm, 'ask', fake_llm)
 
         assert outreach.send_first_letters(bid) == 2
         assert len(sent) == 2

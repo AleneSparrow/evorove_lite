@@ -33,6 +33,14 @@ class Settings:
     def operator_address(self):
         return self.get("OPERATOR_ADDRESS").strip() or "[operator address pending]"
 
+    @property
+    def google_client_id(self):
+        return self.get("GOOGLE_CLIENT_ID")
+
+    @property
+    def google_client_secret(self):
+        return self.get("GOOGLE_CLIENT_SECRET")
+
 
 def load(path=".env"):
     values = {}
@@ -61,7 +69,7 @@ def load(path=".env"):
     return settings
 
 
-def password_cipher(settings):
+def _cipher(settings, domain):
     """Fernet with a domain-separated key; cryptography approved by the owner."""
     import base64
     import hashlib
@@ -71,8 +79,16 @@ def password_cipher(settings):
     except ImportError:
         from fastapi import HTTPException
         raise HTTPException(503, 'Mailbox password encryption is not installed') from None
-    key = hmac.new(settings.secret.encode(), b'evorove:mailbox-password:v1', hashlib.sha256).digest()
+    key = hmac.new(settings.secret.encode(), domain, hashlib.sha256).digest()
     return Fernet(base64.urlsafe_b64encode(key))
+
+
+def password_cipher(settings, purpose=b'evorove:mailbox-password:v1'):
+    return _cipher(settings, purpose)
+
+
+def provider_cipher(settings):
+    return _cipher(settings, b'evorove:provider-key:v1')
 
 
 def encrypt_password(settings, password):
@@ -81,3 +97,14 @@ def encrypt_password(settings, password):
 
 def decrypt_password(settings, encrypted):
     return password_cipher(settings).decrypt(encrypted.encode()).decode()
+
+
+GOOGLE_REFRESH_PURPOSE = b'evorove:google-refresh:v1'
+
+
+def encrypt_secret(settings, value, purpose=GOOGLE_REFRESH_PURPOSE):
+    return password_cipher(settings, purpose).encrypt(value.encode()).decode()
+
+
+def decrypt_secret(settings, encrypted, purpose=GOOGLE_REFRESH_PURPOSE):
+    return password_cipher(settings, purpose).decrypt(encrypted.encode()).decode()

@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .db import connect, current_run_id, now
+from .keys import ProviderKeyError, available
 from .llm import BudgetExhausted, LLMRejected, ask, source_text
 from .settings import load
 
@@ -258,9 +259,9 @@ def materials_for(business):
     return rows
 
 
-def _read_offer(rows):
+def _read_offer(rows, business_id):
     payload = ask(_prompt("search_offer.md"), "\n\n".join(f"SOURCE NAME: {name}\n{body}" for name, body in rows),
-                  schema=OFFER_SCHEMA, purpose="offer_reading")
+                  schema=OFFER_SCHEMA, purpose="offer_reading", business_id=business_id)
     by_name = dict(rows)
     facts = {}
     for key in ("product", "price", "place", "promotion"):
@@ -290,12 +291,13 @@ def _read_offer(rows):
     return facts, segments, forbidden
 
 
-def _signal_segment(segments, rows):
+def _signal_segment(segments, rows, business_id):
     if len(segments) >= 3:
         return segments
     try:
         payload = ask(_prompt("search_signal.md"), "Materials:\n" + "\n\n".join(body for _, body in rows),
-                      schema=SIGNAL_SCHEMA, web_search=True, max_uses=2, purpose="market_signal")
+                      schema=SIGNAL_SCHEMA, web_search=True, max_uses=2, purpose="market_signal",
+                      business_id=business_id)
     except LLMRejected:
         return segments
     quote = str(payload.get("evidence_quote") or "").strip()
@@ -413,7 +415,7 @@ def _accept_person(parsed, pages, website, corpus, listed_url, company, funnel):
             "evidence_quote": quote, "source_url": source_url}
 
 
-def _person(company, pages, website, corpus, forbidden, listed_url, funnel):
+def _person(company, pages, website, corpus, forbidden, listed_url, funnel, business_id):
     remaining, blocks = 6000, []
     for url, text in pages:
         chunk = text[:remaining]
@@ -423,7 +425,8 @@ def _person(company, pages, website, corpus, forbidden, listed_url, funnel):
         remaining -= len(chunk)
     user = f"Company: {company}\nDo not invent or promise: {', '.join(forbidden)}.\n\n" + "\n\n".join(blocks)
     try:
-        parsed = ask(_prompt("search_people.md"), user, schema=PERSON_SCHEMA, purpose="decision_maker")
+        parsed = ask(_prompt("search_people.md"), user, schema=PERSON_SCHEMA, purpose="decision_maker",
+                      business_id=business_id)
     except LLMRejected:
         funnel["llm_no_person"] += 1
         return None
@@ -470,7 +473,7 @@ def _candidate(business, item, segments, corpus, forbidden, funnel):
     if not pages:
         funnel["site_unreachable"] += 1
         return None
-    person = _person(company, pages, website, corpus, forbidden, item.get("source_url"), funnel)
+    person = _person(company, pages, website, corpus, forbidden, item.get("source_url"), funnel, business["id"])
     if not person:
         return None  # _person/_accept_person already recorded the specific reason
     person.update({"company": company, "website": website, "us_state": state, "segment": segment})
@@ -546,11 +549,12 @@ def _collect(settings, business, limit, dry_run):
         rows = materials_for(business)
         if not rows:
             raise BriefMissing("add a search brief first")
-        facts, segments, forbidden = _read_offer(rows)
+        facts, segments, forbidden = _read_offer(rows, business["id"])
         if settings.get("MARKET_SIGNALS", "").strip().lower() in {"1", "true", "yes", "on"}:
-            segments = _signal_segment(segments, rows)
+            segments = _signal_segment(segments, rows, business["id"])
         user = _search_user_message(limit, facts, forbidden, segments)
-        payload = ask(_prompt("search_queries.md"), user, schema=SEARCH_SCHEMA, web_search=True, max_uses=5, purpose="web_search")
+        payload = ask(_prompt("search_queries.md"), user, schema=SEARCH_SCHEMA, web_search=True, max_uses=5,
+                      purpose="web_search", business_id=business["id"])
         corpus = source_text.get()
         seen = set()
         for item in list(payload.get("candidates") or [])[:limit * 3]:
@@ -580,6 +584,8 @@ def run_search(business_id: str, *, limit: int = 20, dry_run: bool = False) -> l
         business = db.execute("SELECT * FROM businesses WHERE id=?", (business_id,)).fetchone()
     if business is None:
         raise LookupError("business not found")
+    if not available(settings, business_id):
+        raise ProviderKeyError("missing")
     business = dict(business)
     owned = current_run_id.get() is None
     token = None

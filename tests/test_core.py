@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import auth, billing
-from app.db import connect, migrate, now
+from app.db import ROOT, connect, migrate, now
 from app.main import create_app
 from app.settings import Settings
 
@@ -44,6 +44,13 @@ def business(settings):
         return dict(db.execute('SELECT * FROM businesses').fetchone())
 
 
+def enable_ai(settings, business_id=None, key='sk-ant-test-xxxx'):
+    from app.keys import store
+    bid = business_id or business(settings)['id']
+    store(settings, bid, key)
+    return bid
+
+
 def event(bid, test=False, stamp='2026-11-03T10:00:00Z', status='active'):
     return {'meta': {'event_name': 'subscription_created', 'custom_data': {'business_id': bid}, 'test_mode': test},
             'data': {'type': 'subscriptions', 'id': 'sub-1', 'attributes': {'variant_id': 100, 'customer_id': 7,
@@ -70,7 +77,20 @@ def test_migrations_and_health(client, settings):
     with connect(settings.db_path) as db:
         assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
         assert db.execute('PRAGMA foreign_keys').fetchone()[0] == 1
-        assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()[0] == 7
+        applied = {name for (name,) in db.execute('SELECT name FROM schema_migrations')}
+        files = {file.name for file in (ROOT / 'migrations').glob('*.sql')}
+        assert applied == files
+        assert '008_auth_identities.sql' in applied
+        assert '009_trial.sql' in applied
+        assert '010_client_metrics.sql' in applied
+        assert '011_embed_widget.sql' in applied
+        assert '012_meeting_slot.sql' in applied
+        assert '013_gmail_connect.sql' in applied
+        assert '014_provider_keys.sql' in applied
+        assert '015_google_calendar.sql' in applied
+        assert '016_calendar_book_links.sql' in applied
+        assert '017_widget_chat_link.sql' in applied
+        assert '018_person_contacts.sql' in applied
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
@@ -460,6 +480,8 @@ def test_env_example_has_only_empty_values():
     from app.db import ROOT
     entries = (ROOT / '.env.example').read_text().splitlines()
     assert {'MARKET_SIGNALS=', 'PER_RUN_TOKEN_BUDGET=', 'EXTRA_ALLOWED_ORIGINS=',
-            'OPERATOR_NAME=', 'OPERATOR_ADDRESS='} <= set(entries)
-    assert len(entries) == 27
+            'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'TRIAL_MAX_SENDS=',
+            'TRIAL_MAX_SEARCH_RUNS=', 'GOOGLE_CLIENT_ID=', 'GOOGLE_CLIENT_SECRET=',
+            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET=', 'MODEL_PRICES_PATH='} <= set(entries)
+    assert len(entries) == 34
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)

@@ -7,14 +7,14 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, contacts, outreach, search
+from . import auth, billing, board, calendar, chat, contacts, gmail, keys, outreach, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -45,6 +45,8 @@ def static_cache_control(path):
     not re-downloaded on every page load."""
     if path == "/favicon.ico":
         return "public, max-age=604800"
+    if path == "/widget.js" or path == "/static/widget.css":
+        return "public, max-age=3600"
     if not path.startswith("/static/"):
         return "no-store"
     if path == "/static/style.css":
@@ -202,7 +204,11 @@ def create_app(settings=None, *, scheduler_enabled=True):
     @app.get("/forgot-password")
     @app.get("/reset")
     def auth_page(request: Request):
-        return render(request, "auth.html", mode=request.url.path.strip("/"), token=request.query_params.get("token", ""))
+        mode = request.url.path.strip("/")
+        code = request.query_params.get("error", "")
+        return render(request, "auth.html", mode=mode, token=request.query_params.get("token", ""),
+                      providers=social.configured(request.app.state.settings) if mode in {"login", "signup"} else [],
+                      error=social.ERROR_TEXT.get(code, ""))
 
     @app.post("/signup")
     async def signup(request: Request):
@@ -224,6 +230,42 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user_id = await run_in_threadpool(auth.login, s, fields.get("email", ""), password, auth.client_ip(request))
         response = RedirectResponse("/app", status_code=303)
         auth.start_session(s, user_id, response)
+        return response
+
+    @app.get("/auth/{provider}/start")
+    def social_start(request: Request, provider: str):
+        if provider not in social.PROVIDERS:
+            raise HTTPException(404, "That sign-in method is not available")
+        s = request.app.state.settings
+        auth.rate_limit(s, auth.client_ip(request), secrets.token_hex(16), "oauth")
+        url, cookie = social.begin(s, provider, "signup" if request.query_params.get("from") == "signup" else "login")
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(social.COOKIE, cookie, max_age=600, httponly=True, secure=True, samesite="lax")
+        return response
+
+    @app.get("/auth/{provider}/callback")
+    def social_callback(request: Request, provider: str):
+        if provider not in social.PROVIDERS:
+            raise HTTPException(404, "That sign-in method is not available")
+        s = request.app.state.settings
+        cookie = request.cookies.get(social.COOKIE, "")
+        page = social.return_page(s, cookie)
+
+        def back(code):
+            response = RedirectResponse(f"/{page}?error={code}", status_code=303)
+            response.delete_cookie(social.COOKIE, secure=True, httponly=True, samesite="lax")
+            return response
+
+        if request.query_params.get("error"):
+            return back("denied")
+        auth.rate_limit(s, auth.client_ip(request), secrets.token_hex(16), "oauth")
+        try:
+            user_id = social.finish(s, provider, request.query_params.get("code", ""), request.query_params.get("state", ""), cookie)
+        except social.SocialLoginError as exc:
+            return back(exc.code if exc.code in social.ERROR_TEXT else "failed")
+        response = RedirectResponse("/app", status_code=303)
+        auth.start_session(s, user_id, response)
+        response.delete_cookie(social.COOKIE, secure=True, httponly=True, samesite="lax")
         return response
 
     @app.post("/logout")
@@ -257,9 +299,14 @@ def create_app(settings=None, *, scheduler_enabled=True):
         bid = user['business_id']
         selected = request.query_params.get('person')
         business = board.business(s, bid)
+        trial = billing.trial_view(business, s)
         return render(request, 'board.html', business=business, columns=board.columns(s, bid),
                       entitled=billing.entitled(business, settings=s),
-                      last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s), person=board.person(s, bid, selected) if selected else None)
+                      last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s),
+                      trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
+                      trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
+                      ai_ready=keys.available(s, bid),
+                      person=board.person(s, bid, selected) if selected else None)
 
     @app.get('/app/people/{person_id}')
     def person_detail(request: Request, person_id: str):
@@ -295,7 +342,17 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
-        return render(request, 'metrics.html', business=board.business(s, bid), **board.metrics(s, bid))
+        return render(request, 'metrics.html', business=board.business(s, bid),
+                      ai_usage=keys.month_usage(s, bid), **board.metrics(s, bid))
+
+    @app.get('/dashboard')
+    def dashboard_page(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        period = board.parse_period(request.query_params.get('period'))
+        return render(request, 'dashboard.html', business=board.business(s, bid),
+                      **board.dashboard(s, bid, period))
 
     @app.get('/app/columns')
     def board_columns(request: Request):
@@ -316,6 +373,10 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         business = board.business(s, user['business_id'])
         billing.require_search(business, settings=s)
+        if billing.trial_view(business, s)['search_blocked']:
+            raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
+        if not keys.available(s, user['business_id']):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         if not business['brief']:
             raise HTTPException(400, 'Add a search brief in Settings first')
         request.app.state.scheduler.dispatch(user['business_id'], 'search')
@@ -328,6 +389,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         billing.require_search(board.business(s, user['business_id']), settings=s)
+        if not keys.available(s, user['business_id']):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         return render(request, 'search_preview.html',
                       preview=request.app.state.search_previews.get(user['business_id']))
 
@@ -336,6 +399,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         billing.require_search(board.business(s, user['business_id']), settings=s)
+        if not keys.available(s, user['business_id']):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         return render(request, 'search_preview_results.html',
                       preview=request.app.state.search_previews.get(user['business_id']))
 
@@ -347,10 +412,16 @@ def create_app(settings=None, *, scheduler_enabled=True):
         bid = user['business_id']
         business = board.business(s, bid)
         billing.require_search(business, settings=s)
+        if billing.trial_view(business, s)['search_blocked']:
+            raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
+        if not keys.available(s, bid):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         if not business['brief']:
             raise HTTPException(400, 'Add a search brief in Settings first')
         current = request.app.state.search_previews.get(bid)
         if not current or current.get('status') != 'running':
+            if not billing.consume_trial_search(s, business):
+                raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
             request.app.state.search_previews[bid] = {'status': 'running', 'people': []}
 
             async def execute_preview():
@@ -401,11 +472,192 @@ def create_app(settings=None, *, scheduler_enabled=True):
         url = await run_in_threadpool(billing.portal, s, user)
         return RedirectResponse(url, status_code=303)
 
+    ANTHROPIC_CONSOLE = {
+        'console': 'https://console.anthropic.com/',
+        'billing': 'https://console.anthropic.com/settings/billing',
+        'keys': 'https://console.anthropic.com/settings/keys',
+    }
+
+    @app.get('/app/anthropic/{page}')
+    def anthropic_console(request: Request, page: str):
+        auth.current_user(request.app.state.settings, request)
+        url = ANTHROPIC_CONSOLE.get(page)
+        if not url:
+            raise HTTPException(404, 'Unknown page')
+        return RedirectResponse(url, status_code=303)
+
+    def widget_json(request, payload, status, business):
+        response = JSONResponse(payload, status_code=status)
+        origin = widget.cors_origin(business, request.headers.get("origin"))
+        if origin:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "content-type"
+        return response
+
     @app.get('/app/settings')
     def settings_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'settings.html', business=board.business(s, user['business_id']))
+        bid = user['business_id']
+        with connect(s.db_path) as db:
+            extra = calendar.settings_view(db, calendar.load_business(db, bid), s)
+        key = widget.ensure_key(s, bid)
+        return render(request, 'settings.html', **extra,
+                      sign_in_methods=auth.sign_in_methods(s, user['id']),
+                      ai_key=keys.public_view(s, bid), ai_usage=keys.month_usage(s, bid),
+                      platform_ai=keys.uses_platform(s, bid),
+                      replace_key=request.query_params.get('replace') == '1',
+                      key_status=request.query_params.get('key'),
+                      widget_snippet=widget.snippet(s, key))
+
+    @app.get('/app/settings/calendar/connect')
+    def calendar_connect(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if not calendar.configured(s):
+            raise HTTPException(503, 'Google Calendar is not configured')
+        redirect_uri = s.base_url + '/app/settings/calendar/callback'
+        url = calendar.authorize_url(s, calendar.oauth_state(s, user['business_id']), redirect_uri)
+        return RedirectResponse(url, status_code=303)
+
+    @app.get('/app/settings/calendar/callback')
+    def calendar_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        try:
+            business_id = calendar.load_oauth_state(s, request.query_params.get('state') or '')
+        except Exception:
+            raise HTTPException(403, 'Reload the page and try again') from None
+        if business_id != user['business_id']:
+            raise HTTPException(403, 'Reload the page and try again')
+        with connect(s.db_path) as db:
+            biz = calendar.load_business(db, business_id)
+            try:
+                tokens = calendar.exchange_code(
+                    s, request.query_params.get('code') or '',
+                    s.base_url + '/app/settings/calendar/callback')
+                calendar.save_connection(db, biz, tokens, settings=s)
+            except calendar.Disconnected:
+                return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        return RedirectResponse('/app/settings?calendar=connected', status_code=303)
+
+    @app.post('/app/settings/calendar')
+    async def calendar_prefs(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            biz = calendar.load_business(db, user['business_id'])
+            calendar.save_prefs(db, biz, fields)
+        return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.post('/app/settings/calendar/disconnect')
+    async def calendar_disconnect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            calendar.revoke(db, calendar.load_business(db, user['business_id']), settings=s)
+        return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+
+    @app.get('/book/{token}')
+    def book_page(request: Request, token: str):
+        s = request.app.state.settings
+        return _book_view(request, s, token, confirm=False)
+
+    @app.post('/book/{token}')
+    async def book_confirm(request: Request, token: str):
+        await form(request)
+        s = request.app.state.settings
+        return _book_view(request, s, token, confirm=True)
+
+    def _book_view(request, s, token, *, confirm):
+        auth.rate_limit(s, auth.client_ip(request), token, 'book')
+        with connect(s.db_path) as db:
+            try:
+                link = calendar.load_book_link(db, token)
+            except ValueError:
+                raise HTTPException(404, 'That booking link is not valid') from None
+            bid, pid, slot_token = link['business_id'], link['person_id'], link['slot_token']
+            biz = calendar.load_business(db, bid)
+            person = db.execute('SELECT * FROM people WHERE business_id=? AND id=?', (bid, pid)).fetchone()
+            if not person:
+                raise HTTPException(404, 'That booking link is not valid')
+            person = dict(person)
+            already = calendar.booked_meeting(db, pid)
+            tz_name = (biz or {}).get('calendar_timezone')
+            business_name = (biz or {}).get('name') or ''
+            page = dict(token=token, when=None, meet_link=None, business_name=business_name)
+            if not calendar.connected(biz):
+                return render(request, 'book.html', connected=False, already=False, done=False, taken=False, **page)
+            if already or link.get('used_at'):
+                meeting = already or {}
+                return render(request, 'book.html', connected=True, already=True, done=False, taken=False,
+                              **{**page, 'when': calendar.format_when(meeting, tz_name),
+                                 'meet_link': meeting.get('meet_link')})
+            start, end = calendar.parse_slot_token(slot_token)
+            when = calendar.format_when({'starts_at': start.isoformat() if start else None}, tz_name)
+            page['when'] = when
+            if not confirm:
+                return render(request, 'book.html', connected=True, already=False, done=False, taken=False, **page)
+            try:
+                booked = calendar.book(db, biz, person, slot_token, settings=s)
+            except calendar.Disconnected:
+                return render(request, 'book.html', connected=False, already=False, done=False, taken=False, **page)
+            if not booked:
+                return render(request, 'book.html', connected=True, already=False, done=False, taken=True, **page)
+            calendar.mark_book_link_used(db, token)
+            return render(request, 'book.html', connected=True, already=False, done=True, taken=False,
+                          **{**page, 'when': calendar.format_when(booked, tz_name),
+                             'meet_link': booked.get('meet_link')})
+
+    @app.post('/app/settings/widget-key')
+    async def reissue_widget_key(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(widget.reissue_key, s, user['business_id'])
+        return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.get("/widget.js")
+    def widget_script():
+        return FileResponse(ROOT / "app/static/widget.js", media_type="text/javascript; charset=utf-8")
+
+    @app.get("/widget/config")
+    def widget_config(request: Request, key: str = ""):
+        origin = widget.request_origin(request.headers.get("origin"), request.headers.get("referer"))
+        status, payload, business = widget.config(request.app.state.settings, origin, key)
+        return widget_json(request, payload, status, business)
+
+    @app.get("/widget/demo")
+    def widget_demo(request: Request, key: str = ""):
+        response = templates.TemplateResponse(request=request, name="widget_demo.html", context={"key": key})
+        return apply_security_headers(response)
+
+    @app.post("/widget/messages")
+    async def widget_send(request: Request):
+        content_type = request.headers.get("content-type", "")
+        if content_type.split(";")[0] != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "Use a form")
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 16384:
+                raise HTTPException(413, "Form is too large")
+        fields = {key: values[0] for key, values in parse_qs(body.decode(), keep_blank_values=True).items()}
+        s = request.app.state.settings
+        origin = widget.request_origin(request.headers.get("origin"), request.headers.get("referer"))
+        ip = auth.client_ip(request)
+
+        def handle():
+            return widget.accept(s, origin, ip, fields)
+
+        status, payload, business = await run_in_threadpool(handle)
+        return widget_json(request, payload, status, business)
 
     @app.post('/app/settings')
     async def update_settings(request: Request):
@@ -414,6 +666,73 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(board.save_settings, s, user['business_id'], fields)
         return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.post('/app/settings/sign-in/{provider}/unlink')
+    async def unlink_sign_in(request: Request, provider: str):
+        await form(request)
+        if provider not in {'google', 'microsoft'}:
+            raise HTTPException(404, 'Unknown sign-in method')
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(auth.unlink_identity, s, user['id'], provider)
+        return RedirectResponse('/app/settings?signin=removed', status_code=303)
+
+    @app.post('/app/settings/gmail/connect')
+    async def gmail_connect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        url, state, verifier = gmail.connect_url(s, user['id'], user['business_id'])
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(gmail.STATE_COOKIE, state, max_age=600, httponly=True, secure=True, samesite='lax')
+        response.set_cookie(gmail.PKCE_COOKIE, verifier, max_age=600, httponly=True, secure=True, samesite='lax')
+        return response
+
+    @app.get('/app/settings/gmail/callback')
+    def gmail_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?gmail=error', status_code=303)
+        try:
+            gmail.finish_connect(
+                s, user, request.query_params.get('code', ''),
+                request.query_params.get('state', ''),
+                request.cookies.get(gmail.STATE_COOKIE, ''),
+                request.cookies.get(gmail.PKCE_COOKIE, ''))
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+            return RedirectResponse('/app/settings?gmail=error', status_code=303)
+        response = RedirectResponse('/app/settings?gmail=connected', status_code=303)
+        response.delete_cookie(gmail.STATE_COOKIE)
+        response.delete_cookie(gmail.PKCE_COOKIE)
+        return response
+
+    @app.post('/app/settings/gmail/disconnect')
+    async def gmail_disconnect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(gmail.disconnect, s, user['business_id'])
+        return RedirectResponse('/app/settings?gmail=disconnected', status_code=303)
+
+    @app.post('/app/settings/ai-key')
+    async def save_ai_key(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        if keys.uses_platform(s, bid):
+            raise HTTPException(400, 'This account uses the platform Anthropic key')
+        if fields.get('action') == 'remove':
+            await run_in_threadpool(keys.remove, s, bid)
+            return RedirectResponse('/app/settings?key=removed', status_code=303)
+        try:
+            view = await run_in_threadpool(keys.save, s, bid, fields.get('anthropic_api_key', ''))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse('/app/settings?key=' + view['status'], status_code=303)
 
     @app.get('/faq')
     @app.get('/terms')
@@ -462,6 +781,37 @@ def create_app(settings=None, *, scheduler_enabled=True):
             raise HTTPException(413, "Event is too large")
         await run_in_threadpool(billing.webhook, request.app.state.settings, payload, request.headers.get("x-signature"))
         return {"ok": True}
+
+    @app.get("/c/{token}")
+    def chat_page(request: Request, token: str):
+        s = request.app.state.settings
+        business, person = chat.person_for(s, token)
+        status, view = chat.page(s, token, business, person)
+        return templates.TemplateResponse(request=request, name="chat.html", context=view, status_code=status)
+
+    @app.post("/c/{token}/messages")
+    async def chat_send(request: Request, token: str):
+        origin = request.headers.get("origin")
+        if origin == "null" or (origin and origin.rstrip("/") not in allowed_origins(request.app.state.settings)):
+            raise HTTPException(403, "Invalid origin")
+        content_type = request.headers.get("content-type", "")
+        if content_type.split(";")[0] != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "Use a form")
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 16384:
+                raise HTTPException(413, "Form is too large")
+        fields = {key: values[0] for key, values in parse_qs(body.decode(), keep_blank_values=True).items()}
+        s = request.app.state.settings
+
+        def handle():
+            business, person = chat.person_for(s, token)
+            return chat.accept(s, token, business, person, fields)
+
+        status, view = await run_in_threadpool(handle)
+        name = "chat_messages.html" if request.headers.get("hx-request") == "true" else "chat.html"
+        return templates.TemplateResponse(request=request, name=name, context=view, status_code=status)
 
     return app
 

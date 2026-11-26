@@ -118,20 +118,136 @@ def record_login_failure(settings, ip, email):
             db.execute("INSERT INTO rate_limits VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET attempts=attempts+1", (key, stamp))
 
 
+# Stored only for accounts that have never set a password. login() rejects it.
+OAUTH_ONLY_PASSWORD = "oauth-only"
+SIGN_IN_LABELS = {"password": "Email and password", "google": "Google", "microsoft": "Microsoft"}
+
+
+def has_password(user):
+    stored = user["password_hash"] if user else ""
+    return stored.startswith("$argon2") or stored.startswith(LEGACY_PBKDF2_PREFIX + "$")
+
+
+def business_name_or_reject(name):
+    if not name.strip() or len(name) > 200:
+        raise HTTPException(400, "Enter a business name (up to 200 characters)")
+    return name.strip()
+
+
+def profile_business_name(name, email):
+    cleaned = " ".join(name.split()) if isinstance(name, str) else ""
+    if not cleaned:
+        cleaned = email.split("@", 1)[0]
+    cleaned = cleaned[:200].strip()
+    return cleaned or "My business"
+
+
+def insert_owner(db, email, password_hash, name):
+    business, user = str(uuid4()), str(uuid4())
+    db.execute("INSERT INTO businesses(id,name,created_at) VALUES (?,?,?)", (business, name, now()))
+    db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (user, email, password_hash, business, "owner", now()))
+    return user
+
+
 def signup(settings, email, password, name):
     email = email_address(email)
     password_rule(password)
-    if not name.strip() or len(name) > 200:
-        raise HTTPException(400, "Enter a business name (up to 200 characters)")
-    business, user = str(uuid4()), str(uuid4())
+    name = business_name_or_reject(name)
     password_hash = HASHER.hash(password)
     try:
         with connect(settings.db_path) as db:
-            db.execute("INSERT INTO businesses(id,name,created_at) VALUES (?,?,?)", (business, name.strip(), now()))
-            db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (user, email, password_hash, business, "owner", now()))
+            return insert_owner(db, email, password_hash, name)
     except sqlite3.IntegrityError:
         raise HTTPException(400, "Unable to create account with these details") from None
-    return user
+
+
+def complete_social_login(settings, provider, subject, email, name):
+    """Enter the account that already uses this verified email, or open a new one.
+
+    The provider subject stays attached to the first account that claimed it.
+    A second subject for the same provider is refused, so two Google accounts
+    cannot be swapped onto one email.
+    """
+    if provider not in {"google", "microsoft"}:
+        raise HTTPException(400, "Sign-in did not complete. Try again.")
+    email = email_address(email)
+    subject = subject.strip() if isinstance(subject, str) else ""
+    if not subject or len(subject) > 256 or any(ord(char) < 32 for char in subject):
+        raise HTTPException(400, "Sign-in did not complete. Try again.")
+    name = profile_business_name(name, email)
+    try:
+        return _complete_social_login(settings, provider, subject, email, name)
+    except sqlite3.IntegrityError:
+        return _complete_social_login(settings, provider, subject, email, name)
+
+
+def _complete_social_login(settings, provider, subject, email, name):
+    with connect(settings.db_path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        identity = db.execute(
+            "SELECT user_id FROM auth_identities WHERE provider=? AND subject=?",
+            (provider, subject)).fetchone()
+        if identity:
+            db.execute(
+                "UPDATE auth_identities SET email=? WHERE provider=? AND subject=?",
+                (email, provider, subject))
+            return identity["user_id"]
+        user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if user:
+            if user["role"] != "owner":
+                raise HTTPException(403, "Owner access required")
+            other = db.execute(
+                "SELECT subject FROM auth_identities WHERE user_id=? AND provider=?",
+                (user["id"], provider)).fetchone()
+            if other and other["subject"] != subject:
+                raise HTTPException(409, "This email is already linked to a different account")
+            if not other:
+                db.execute(
+                    "INSERT INTO auth_identities(user_id,provider,subject,email,created_at) VALUES (?,?,?,?,?)",
+                    (user["id"], provider, subject, email, now()))
+            return user["id"]
+        user_id = insert_owner(db, email, OAUTH_ONLY_PASSWORD, name)
+        db.execute(
+            "INSERT INTO auth_identities(user_id,provider,subject,email,created_at) VALUES (?,?,?,?,?)",
+            (user_id, provider, subject, email, now()))
+        return user_id
+
+
+def sign_in_methods(settings, user_id):
+    with connect(settings.db_path) as db:
+        user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        rows = db.execute(
+            "SELECT provider, email FROM auth_identities WHERE user_id=? ORDER BY provider",
+            (user_id,)).fetchall()
+    methods = []
+    password = bool(user and has_password(user))
+    if password:
+        methods.append({
+            "provider": "password", "label": SIGN_IN_LABELS["password"],
+            "email": user["email"], "removable": False})
+    total = len(rows) + (1 if password else 0)
+    for row in rows:
+        methods.append({
+            "provider": row["provider"], "label": SIGN_IN_LABELS.get(row["provider"], row["provider"]),
+            "email": row["email"], "removable": total > 1})
+    return methods
+
+
+def unlink_identity(settings, user_id, provider):
+    if provider not in {"google", "microsoft"}:
+        raise HTTPException(404, "Unknown sign-in method")
+    with connect(settings.db_path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        user = db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(404, "Unknown sign-in method")
+        rows = db.execute("SELECT provider FROM auth_identities WHERE user_id=?", (user_id,)).fetchall()
+        linked = {row["provider"] for row in rows}
+        if provider not in linked:
+            raise HTTPException(404, "That sign-in method is not linked")
+        if len(linked) - 1 + (1 if has_password(user) else 0) < 1:
+            raise HTTPException(403, "Keep at least one way to sign in")
+        db.execute("DELETE FROM auth_identities WHERE user_id=? AND provider=?", (user_id, provider))
 
 
 def login(settings, email, password, ip):
