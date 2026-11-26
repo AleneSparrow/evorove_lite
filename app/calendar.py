@@ -21,7 +21,7 @@ TOKEN_URL = 'https://oauth2.googleapis.com/token'
 REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 CALENDAR_LIST_URL = 'https://www.googleapis.com/calendar/v3/users/me/calendarList'
 FREEBUSY_URL = 'https://www.googleapis.com/calendar/v3/freeBusy'
-LEAD = timedelta(minutes=15)
+LEAD = timedelta(hours=2)
 LOOKAHEAD_DAYS = 14
 BOOK_MAX_AGE = timedelta(days=14)
 BOOK_TOKEN_BYTES = 16  # 128 bits of url-safe entropy
@@ -123,8 +123,28 @@ def _overlaps(start, end, busy):
     return any(start < busy_end and end > busy_start for busy_start, busy_end in busy)
 
 
+def booked_busy(db, biz):
+    """Booked rows in meetings, as free/busy blocks. Cancelled rows are ignored."""
+    duration = timedelta(minutes=_duration(biz))
+    blocks = []
+    for row in db.execute(
+            "SELECT starts_at, ends_at FROM meetings WHERE business_id=? AND status='booked' AND starts_at IS NOT NULL",
+            (biz['id'],)):
+        start = _parse_google_dt(row['starts_at'])
+        end = _parse_google_dt(row['ends_at']) if row['ends_at'] else None
+        if start and not end:
+            end = start + duration
+        if start and end and end > start:
+            blocks.append({'start': start, 'end': end})
+    return blocks
+
+
+def _busy(db, biz, settings=None, client=None, now=None):
+    return list(freebusy(db, biz, settings=settings, client=client, now=now)) + booked_busy(db, biz)
+
+
 def open_slots(biz, busy=(), now=None, count=8, buyer_tz=None):
-    """Work hours minus free/busy minus buffer, next 14 days, in buyer TZ."""
+    """Work hours minus Google free/busy minus booked meetings minus buffer, next 14 days."""
     if not connected(biz):
         return []
     owner_tz = _tz(biz['calendar_timezone'])
@@ -198,7 +218,7 @@ def parse_choice(text):
 def offer_slots(db, biz, person, settings=None, client=None, now=None, count=3):
     if not connected(biz):
         return None
-    busy = freebusy(db, biz, settings=settings, client=client, now=now)
+    busy = _busy(db, biz, settings=settings, client=client, now=now)
     slots = open_slots(biz, busy, now=now, count=count, buyer_tz=person.get('timezone') if person else None)
     if not slots:
         return []
@@ -227,7 +247,7 @@ def book(db, biz, person, token, settings=None, client=None, now=None):
     start, end = parse_slot_token(token)
     if not start or not end:
         raise ValueError('invalid slot')
-    busy = freebusy(db, biz, settings=settings, client=client, now=now)
+    busy = _busy(db, biz, settings=settings, client=client, now=now)
     owner_tz = _tz(biz['calendar_timezone'])
     padded = _expand_busy(busy, _buffer(biz), owner_tz)
     start_owner, end_owner = start.astimezone(owner_tz), end.astimezone(owner_tz)

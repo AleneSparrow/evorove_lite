@@ -107,6 +107,58 @@ def test_open_slots_respect_hours_buffer_and_timezone(cal_settings):
     assert all(slot['start'].astimezone(NY) != padded for slot in slots)
 
 
+def test_open_slots_start_no_sooner_than_lead_time(cal_settings):
+    make_business(cal_settings)
+    biz = attach(cal_settings, calendar_duration_min=30, calendar_buffer_min=0)
+    now = datetime(2026, 11, 30, 9, 0, tzinfo=NY)
+    slots = calendar.open_slots(biz, (), now=now, count=3, buyer_tz='America/New_York')
+    assert slots
+    earliest = (now + calendar.LEAD).astimezone(timezone.utc)
+    assert calendar.LEAD == timedelta(hours=2)
+    assert all(slot['start'] >= earliest for slot in slots)
+    assert all(slot['start'].astimezone(NY) >= datetime(2026, 11, 30, 11, 0, tzinfo=NY) for slot in slots)
+
+
+def test_offer_slots_exclude_booked_meetings_and_buffer(cal_settings):
+    make_business(cal_settings)
+    person = make_person(cal_settings)
+    other = make_person(cal_settings, email='other@clinic.example')
+    biz = attach(cal_settings, calendar_duration_min=30, calendar_buffer_min=15)
+    now = datetime(2026, 11, 30, 8, 0, tzinfo=NY)
+    meeting_start = datetime(2026, 11, 30, 12, 0, tzinfo=NY)
+    meeting_end = meeting_start + timedelta(minutes=30)
+    with connect(cal_settings.db_path) as db:
+        db.execute(
+            '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone)
+               VALUES (?,?,?,?,?,?,?,?)''',
+            ('meet-busy', biz['id'], other['id'], 'booked', now.isoformat(),
+             meeting_start.astimezone(timezone.utc).isoformat(),
+             meeting_end.astimezone(timezone.utc).isoformat(), 'America/New_York'))
+        db.execute(
+            '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at)
+               VALUES (?,?,?,?,?,?,?)''',
+            ('meet-cancelled', biz['id'], person['id'], 'cancelled', now.isoformat(),
+             datetime(2026, 11, 30, 11, 0, tzinfo=NY).astimezone(timezone.utc).isoformat(),
+             datetime(2026, 11, 30, 11, 30, tzinfo=NY).astimezone(timezone.utc).isoformat()))
+        slots = calendar.offer_slots(db, biz, person, settings=cal_settings, client=FakeGoogle(), now=now, count=8)
+    starts = [slot['start'].astimezone(NY) for slot in slots]
+    blocked = (
+        datetime(2026, 11, 30, 11, 30, tzinfo=NY),
+        datetime(2026, 11, 30, 12, 0, tzinfo=NY),
+        datetime(2026, 11, 30, 12, 30, tzinfo=NY),
+    )
+    assert starts
+    assert all(stamp not in blocked for stamp in starts)
+    assert datetime(2026, 11, 30, 11, 0, tzinfo=NY) in starts
+    google = FakeGoogle()
+    with connect(cal_settings.db_path) as db:
+        taken = calendar.book(
+            db, biz, person,
+            f'{meeting_start.astimezone(timezone.utc).isoformat()}|{meeting_end.astimezone(timezone.utc).isoformat()}',
+            settings=cal_settings, client=google, now=now)
+    assert taken is None and not google.created
+
+
 def test_open_slots_use_meeting_length_from_settings(cal_settings):
     make_business(cal_settings)
     now = datetime(2026, 11, 23, 8, 0, tzinfo=NY)
