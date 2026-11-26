@@ -294,6 +294,8 @@ def _attach_email(db, business_id, person, email):
 
 
 def _gate(settings, origin, key):
+    if not origin:
+        return None
     business = by_key(settings, key)
     if not business or not origin_allowed(business, origin) or not int(business.get('widget_enabled') or 0):
         return None

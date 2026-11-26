@@ -83,6 +83,18 @@ def test_same_origin_demo_can_omit_origin_header(client, settings, brain):
     assert config.json()['ok'] is True
 
 
+def test_widget_without_origin_and_referer_is_refused(client, settings, brain):
+    signup(client)
+    key = enable_widget(settings, sites='testserver')
+    config = client.get('/widget/config?key=' + key)
+    assert config.status_code == 403
+    assert config.json()['ok'] is False
+    sent = client.post('/widget/messages', data={'key': key, 'text': 'Hello there'})
+    assert sent.status_code == 403
+    assert people_for(settings) == []
+    assert brain.calls == []
+
+
 def test_wrong_key_and_foreign_origin_are_refused(client, settings, brain):
     signup(client)
     key = enable_widget(settings)
