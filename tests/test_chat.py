@@ -375,6 +375,7 @@ def test_migration_007_keeps_existing_messages(tmp_path):
     assert row == {"body": "Earlier email", "channel": "email", "reply_processed": 0}
     assert applied == {file.name for file in files}
     assert "011_embed_widget.sql" in applied
+    assert "016_widget_chat_link.sql" in applied
     assert "007_chat_channel.sql" not in applied
     assert channel_file.read_text().count("COMMIT") == 0
     assert Path(channel_file).read_text().count("COMMIT") == 0
