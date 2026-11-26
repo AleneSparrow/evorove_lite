@@ -61,6 +61,8 @@ webhook и checkout проверяются в тестах с фиктивным
 - Уведомления: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`,
   `TIMEZONE_OWNER=Asia/Ho_Chi_Minh` (это значение по умолчанию). Пустые Telegram-поля
   отключают доставку и ежедневную задачу сводки; тесты перехватывают Telegram.
+- Календарь: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (отдельный OAuth, не вход в Evorove).
+  Как включить API и пройти sensitive-scope verification — `deploy/README.md`.
 - Поиск и LLM: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `DAILY_TOKEN_BUDGET`,
   `PER_RUN_TOKEN_BUDGET` (лимит токенов на запуск), `MARKET_SIGNALS` (опциональный
   поиск рыночных сигналов; включение: `true`). Реальных значений для тестов не нужно.

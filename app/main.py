@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, contacts, gmail, keys, outreach, search, social
+from . import auth, billing, board, calendar, contacts, gmail, keys, outreach, search, social
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -489,12 +489,117 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
-        return render(request, 'settings.html', business=board.business(s, bid),
+        with connect(s.db_path) as db:
+            extra = calendar.settings_view(db, calendar.load_business(db, bid), s)
+        return render(request, 'settings.html', **extra,
                       sign_in_methods=auth.sign_in_methods(s, user['id']),
                       ai_key=keys.public_view(s, bid), ai_usage=keys.month_usage(s, bid),
                       platform_ai=keys.uses_platform(s, bid),
                       replace_key=request.query_params.get('replace') == '1',
                       key_status=request.query_params.get('key'))
+
+    @app.get('/app/settings/calendar/connect')
+    def calendar_connect(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if not calendar.configured(s):
+            raise HTTPException(503, 'Google Calendar is not configured')
+        redirect_uri = s.base_url + '/app/settings/calendar/callback'
+        url = calendar.authorize_url(s, calendar.oauth_state(s, user['business_id']), redirect_uri)
+        return RedirectResponse(url, status_code=303)
+
+    @app.get('/app/settings/calendar/callback')
+    def calendar_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        try:
+            business_id = calendar.load_oauth_state(s, request.query_params.get('state') or '')
+        except Exception:
+            raise HTTPException(403, 'Reload the page and try again') from None
+        if business_id != user['business_id']:
+            raise HTTPException(403, 'Reload the page and try again')
+        with connect(s.db_path) as db:
+            biz = calendar.load_business(db, business_id)
+            try:
+                tokens = calendar.exchange_code(
+                    s, request.query_params.get('code') or '',
+                    s.base_url + '/app/settings/calendar/callback')
+                calendar.save_connection(db, biz, tokens, settings=s)
+            except calendar.Disconnected:
+                return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        return RedirectResponse('/app/settings?calendar=connected', status_code=303)
+
+    @app.post('/app/settings/calendar')
+    async def calendar_prefs(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            biz = calendar.load_business(db, user['business_id'])
+            calendar.save_prefs(db, biz, fields)
+        return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.post('/app/settings/calendar/disconnect')
+    async def calendar_disconnect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            calendar.revoke(db, calendar.load_business(db, user['business_id']), settings=s)
+        return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+
+    @app.get('/book/{token}')
+    def book_page(request: Request, token: str):
+        s = request.app.state.settings
+        return _book_view(request, s, token, confirm=False)
+
+    @app.post('/book/{token}')
+    async def book_confirm(request: Request, token: str):
+        await form(request)
+        s = request.app.state.settings
+        return _book_view(request, s, token, confirm=True)
+
+    def _book_view(request, s, token, *, confirm):
+        auth.rate_limit(s, auth.client_ip(request), token, 'book')
+        with connect(s.db_path) as db:
+            try:
+                link = calendar.load_book_link(db, token)
+            except ValueError:
+                raise HTTPException(404, 'That booking link is not valid') from None
+            bid, pid, slot_token = link['business_id'], link['person_id'], link['slot_token']
+            biz = calendar.load_business(db, bid)
+            person = db.execute('SELECT * FROM people WHERE business_id=? AND id=?', (bid, pid)).fetchone()
+            if not person:
+                raise HTTPException(404, 'That booking link is not valid')
+            person = dict(person)
+            already = calendar.booked_meeting(db, pid)
+            tz_name = (biz or {}).get('calendar_timezone')
+            business_name = (biz or {}).get('name') or ''
+            page = dict(token=token, when=None, meet_link=None, business_name=business_name)
+            if not calendar.connected(biz):
+                return render(request, 'book.html', connected=False, already=False, done=False, taken=False, **page)
+            if already or link.get('used_at'):
+                meeting = already or {}
+                return render(request, 'book.html', connected=True, already=True, done=False, taken=False,
+                              **{**page, 'when': calendar.format_when(meeting, tz_name),
+                                 'meet_link': meeting.get('meet_link')})
+            start, end = calendar.parse_slot_token(slot_token)
+            when = calendar.format_when({'starts_at': start.isoformat() if start else None}, tz_name)
+            page['when'] = when
+            if not confirm:
+                return render(request, 'book.html', connected=True, already=False, done=False, taken=False, **page)
+            try:
+                booked = calendar.book(db, biz, person, slot_token, settings=s)
+            except calendar.Disconnected:
+                return render(request, 'book.html', connected=False, already=False, done=False, taken=False, **page)
+            if not booked:
+                return render(request, 'book.html', connected=True, already=False, done=False, taken=True, **page)
+            calendar.mark_book_link_used(db, token)
+            return render(request, 'book.html', connected=True, already=False, done=True, taken=False,
+                          **{**page, 'when': calendar.format_when(booked, tz_name),
+                             'meet_link': booked.get('meet_link')})
 
     @app.post('/app/settings')
     async def update_settings(request: Request):

@@ -31,7 +31,7 @@ def stub_llm(analysis=None, body=None, error=None):
     """Stands in for llm.ask: one canned answer per purpose."""
     calls = []
 
-    def ask(system, user, *, schema=None, web_search=False, max_uses=5, purpose, **_):
+    def ask(system, user, *, schema=None, web_search=False, max_uses=5, purpose, business_id=None, **_):
         calls.append(purpose)
         if error:
             raise error

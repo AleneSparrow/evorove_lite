@@ -144,7 +144,7 @@ def test_customer_path(monkeypatch, tmp_path):
             pytest.xfail('feat/outreach is not merged: first-letter and reply steps are interface stubs')
 
         outreach._SETTINGS = settings
-        def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose, **_):
+        def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose, business_id=None, **_):
             if purpose == 'sales_analysis':
                 return {'problem': 'Slow lead follow-up', 'desired_outcome': 'Faster qualified replies',
                         'objection': '', 'objection_cause': '', 'ready': True,

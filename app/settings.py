@@ -33,6 +33,14 @@ class Settings:
     def operator_address(self):
         return self.get("OPERATOR_ADDRESS").strip() or "[operator address pending]"
 
+    @property
+    def google_client_id(self):
+        return self.get("GOOGLE_CLIENT_ID")
+
+    @property
+    def google_client_secret(self):
+        return self.get("GOOGLE_CLIENT_SECRET")
+
 
 def load(path=".env"):
     values = {}
@@ -75,8 +83,8 @@ def _cipher(settings, domain):
     return Fernet(base64.urlsafe_b64encode(key))
 
 
-def password_cipher(settings):
-    return _cipher(settings, b'evorove:mailbox-password:v1')
+def password_cipher(settings, purpose=b'evorove:mailbox-password:v1'):
+    return _cipher(settings, purpose)
 
 
 def provider_cipher(settings):
@@ -89,3 +97,14 @@ def encrypt_password(settings, password):
 
 def decrypt_password(settings, encrypted):
     return password_cipher(settings).decrypt(encrypted.encode()).decode()
+
+
+GOOGLE_REFRESH_PURPOSE = b'evorove:google-refresh:v1'
+
+
+def encrypt_secret(settings, value, purpose=GOOGLE_REFRESH_PURPOSE):
+    return password_cipher(settings, purpose).encrypt(value.encode()).decode()
+
+
+def decrypt_secret(settings, encrypted, purpose=GOOGLE_REFRESH_PURPOSE):
+    return password_cipher(settings, purpose).decrypt(encrypted.encode()).decode()

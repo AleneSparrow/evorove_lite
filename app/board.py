@@ -3,6 +3,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from itsdangerous import URLSafeSerializer, BadSignature
@@ -25,20 +26,25 @@ def business(settings, business_id):
 
 def columns(settings, business_id):
     with connect(settings.db_path) as db:
+        tz_name = _business_timezone(db, business_id)
         rows = db.execute('SELECT * FROM people WHERE business_id=? ORDER BY updated_at DESC, id', (business_id,)).fetchall()
         booked = {}
         for item in db.execute(
                 "SELECT * FROM meetings WHERE business_id=? AND status='booked' AND starts_at IS NOT NULL "
                 'ORDER BY starts_at DESC, created_at DESC, id DESC', (business_id,)):
-            booked.setdefault(item['person_id'], _public_meeting(item))
+            booked.setdefault(item['person_id'], _public_meeting(item, tz_name))
     return [{'stage': stage, 'title': title, 'people': [
         {**dict(row), 'meeting': booked.get(row['id'])} for row in rows if row['stage'] == stage
     ]} for stage, title in STAGES]
 
 
+def _business_timezone(db, business_id):
+    row = db.execute('SELECT calendar_timezone FROM businesses WHERE id=?', (business_id,)).fetchone()
+    return (row['calendar_timezone'] if row else None) or 'America/New_York'
+
+
 def format_meeting_start(starts_at, tz_name=None):
-    """Card date from starts_at (UTC ISO-8601). tz_name is stored for calendar, not display."""
-    del tz_name
+    """Card date from starts_at (UTC ISO-8601) in the business calendar timezone."""
     if not starts_at:
         return ''
     try:
@@ -49,14 +55,21 @@ def format_meeting_start(starts_at, tz_name=None):
         stamp = stamp.replace(tzinfo=timezone.utc)
     else:
         stamp = stamp.astimezone(timezone.utc)
-    return stamp.strftime('%b ') + str(stamp.day) + stamp.strftime(', %Y, %H:%M UTC')
+    try:
+        zone = ZoneInfo(tz_name) if tz_name else timezone.utc
+    except Exception:
+        zone = timezone.utc
+    local = stamp.astimezone(zone)
+    hour = local.strftime('%I').lstrip('0') or '12'
+    abbrev = local.tzname() or getattr(zone, 'key', None) or 'UTC'
+    return f'{local.strftime("%b")} {local.day}, {hour}:{local.strftime("%M")} {local.strftime("%p")} {abbrev}'
 
 
-def _public_meeting(row):
+def _public_meeting(row, tz_name=None):
     if not row or not row['starts_at']:
         return None
     meeting = dict(row)
-    meeting['when'] = format_meeting_start(meeting['starts_at'], meeting.get('timezone'))
+    meeting['when'] = format_meeting_start(meeting['starts_at'], tz_name)
     if urlparse(meeting.get('meet_link') or '').scheme not in {'http', 'https'}:
         meeting['meet_link'] = None
     return meeting
@@ -66,7 +79,7 @@ def _booked_meeting(db, business_id, person_id):
     return _public_meeting(db.execute(
         "SELECT * FROM meetings WHERE business_id=? AND person_id=? AND status='booked' "
         'AND starts_at IS NOT NULL ORDER BY starts_at DESC, created_at DESC, id DESC LIMIT 1',
-        (business_id, person_id)).fetchone())
+        (business_id, person_id)).fetchone(), _business_timezone(db, business_id))
 
 
 def person(settings, business_id, person_id):

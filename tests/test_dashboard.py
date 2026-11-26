@@ -234,9 +234,9 @@ def test_meetings_card_stays_hidden_until_calendar_is_connected(client, settings
     assert dashboard(settings, bid, 'all', CURRENT)['meetings_booked'] == 0
 
 
-def test_format_meeting_start_is_utc_from_starts_at():
-    assert format_meeting_start('2026-11-25T15:00:00+00:00') == 'Nov 25, 2026, 15:00 UTC'
-    assert format_meeting_start('2026-11-05T09:30:00Z') == 'Nov 5, 2026, 09:30 UTC'
+def test_format_meeting_start_uses_business_timezone():
+    assert format_meeting_start('2026-11-25T15:00:00+00:00', 'America/New_York') == 'Nov 25, 10:00 AM EST'
+    assert format_meeting_start('2026-11-05T09:30:00Z', 'America/New_York') == 'Nov 5, 4:30 AM EST'
     assert format_meeting_start(None) == ''
 
 
@@ -251,9 +251,9 @@ def test_person_card_shows_meeting_booked_from_starts_at(client, settings):
             'VALUES (?,?,?,?,?,?,?,?)',
             ('meet-card', bid, pid, 'booked', now(), starts, at(2026, 11, 25, 15, 30), 'America/New_York'))
     page = client.get('/app/people/' + pid).text
-    assert 'Meeting booked' in page and 'Nov 25, 2026, 15:00 UTC' in page
+    assert 'Meeting booked' in page and 'Nov 25, 10:00 AM EST' in page
     board = client.get('/app').text
-    assert 'Meeting booked' in board and 'Nov 25, 2026, 15:00 UTC' in board
+    assert 'Meeting booked' in board and 'Nov 25, 10:00 AM EST' in board
 
 
 def test_cancelled_or_dateless_meeting_is_hidden_on_the_card(client, settings):

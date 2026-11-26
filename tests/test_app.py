@@ -372,7 +372,7 @@ def test_every_owner_page_rejects_staff(client, settings):
     with connect(settings.db_path) as db:
         db.execute("UPDATE users SET role='staff'")
     for path in ('/app', '/app/settings', '/app/search-status', '/app/columns', '/app/people/' + pid,
-                 '/dashboard', '/app/metrics'):
+                 '/dashboard', '/app/metrics', '/app/settings/calendar/connect'):
         assert client.get(path).status_code == 403
 
 

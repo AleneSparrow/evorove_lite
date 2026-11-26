@@ -96,7 +96,7 @@ CREATE TABLE meetings (
 ```
 `status`: `booked` (counts on Results; the person card shows “Meeting booked”), `cancelled` (kept for history, not counted, not shown on the card). Calendar writes rows; do not create a second meetings table.
 
-Slot fields (migrations/012_meeting_slot.sql): `starts_at` and `ends_at` are UTC ISO-8601 instants. The card date is `starts_at`. `timezone` is the IANA zone the guest sees. `google_event_id`, `meet_link`, and `location` are set when a Google event exists. Calendar (task 25) owns connecting the calendar and INSERT/UPDATE; keep these columns and statuses.
+Slot fields (migrations/012_meeting_slot.sql): `starts_at` and `ends_at` are UTC ISO-8601 instants. The card date is `starts_at`, shown in the business calendar timezone (`businesses.calendar_timezone` from migrations/015_google_calendar.sql). `timezone` is the IANA zone the guest sees. `google_event_id`, `meet_link`, and `location` are set when a Google event exists. Calendar (task 25) owns connecting the calendar and INSERT/UPDATE; keep these columns and statuses. Do not CREATE TABLE meetings again.
 
 ## Module interfaces (stable — implement exactly these names)
 ```python

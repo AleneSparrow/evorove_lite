@@ -53,6 +53,30 @@
 {% for protocol, port in [('smtp',587),('imap',993)] %}<fieldset><legend>{{ protocol|upper }}</legend><label>Host<input name="{{ protocol }}_host" value="{{ business[protocol ~ '_host'] or '' }}"></label><label>Port<input type="number" name="{{ protocol }}_port" min="1" max="65535" value="{{ business[protocol ~ '_port'] or port }}"></label><label>Username<input name="{{ protocol }}_user" autocomplete="off" value="{{ business[protocol ~ '_user'] or '' }}"></label><label>Password<input type="password" name="{{ protocol }}_password" autocomplete="new-password" value=""></label><p>Leave blank to keep the saved password. Saved passwords are never displayed.</p></fieldset>{% endfor %}
 </details>
 <button>Save settings</button></form>
+<section class="calendar-settings">
+<h2>Calendar</h2>
+{% if request.query_params.get('calendar') == 'connected' %}<p role="status">Google Calendar connected.</p>{% endif %}
+{% if request.query_params.get('calendar') == 'disconnected' or calendar_notice %}<p role="status">Calendar disconnected</p>{% endif %}
+{% if not google_configured %}<p>Google Calendar is not configured on this server.</p>
+{% elif not business.calendar_connected %}<p>Connect Google Calendar so Evorove can offer free times and book them.</p><a class="button" href="/app/settings/calendar/connect">Connect Google Calendar</a>
+{% else %}<p>Connected{% if business.google_calendar_summary %} · {{ business.google_calendar_summary }}{% endif %}.</p>
+<form method="post" action="/app/settings/calendar"><input type="hidden" name="csrf" value="{{ csrf }}">
+<fieldset><legend>When you work</legend>
+<p>Work days</p>
+<div class="day-picks">{% for i, label in weekdays %}<label class="checkbox"><input type="checkbox" name="day_{{ i }}" {% if i|string in work_days %}checked{% endif %}>{{ label }}</label>{% endfor %}</div>
+<label>Work starts<input type="time" name="work_start" value="{{ business.calendar_work_start or '09:00' }}" required></label>
+<label>Work ends<input type="time" name="work_end" value="{{ business.calendar_work_end or '17:00' }}" required></label>
+<label>Meeting length<select name="duration_min">{% for minutes in [15,30,45,60] %}<option value="{{ minutes }}" {% if (business.calendar_duration_min or 30) == minutes %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}</select></label>
+<label>Buffer before and after<input type="number" name="buffer_min" min="0" max="120" value="{{ business.calendar_buffer_min or 15 }}"></label>
+<label>Business timezone<input name="timezone" value="{{ business.calendar_timezone or 'America/New_York' }}" required></label>
+<label>Meeting kind<select name="meeting_kind">{% for kind, label in [('phone','Phone'),('google_meet','Google Meet'),('in_person','In person')] %}<option value="{{ kind }}" {% if (business.calendar_meeting_kind or 'google_meet') == kind %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label>Address (for in-person meetings)<input name="location" value="{{ business.calendar_location or '' }}"></label>
+{% if calendars %}<label>Calendar<select name="calendar_id">{% for item in calendars %}<option value="{{ item.id }}" {% if business.google_calendar_id == item.id %}selected{% endif %}>{{ item.summary }}</option>{% endfor %}</select></label>{% endif %}
+</fieldset>
+<button>Save calendar</button></form>
+<form method="post" action="/app/settings/calendar/disconnect"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Disconnect</button></form>
+{% endif %}
+</section>
 <section id="account" class="account-signin">
 <h2>Account</h2>
 <p>Ways to sign in. At least one has to stay. Email and password stays as a backup. An account opened with Google or Microsoft can set a password from Forgot password.</p>
