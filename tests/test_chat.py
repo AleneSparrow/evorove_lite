@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import chat, llm, notify, outreach
+from app.keys import store
 from app.db import ROOT, connect, migrate, now
 from app.main import create_app
 from app.settings import Settings
@@ -64,6 +65,7 @@ def add_message(settings, person_id, direction, body, channel="email", move=None
 def open_chat(settings, client, paused=0):
     assert signup(client).status_code == 303
     business = business_row(settings)
+    store(settings, business["id"], "sk-ant-test-xxxx")
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET sender_name=?, outreach_paused=? WHERE id=?",
                    ("Maya Chen", paused, business["id"]))

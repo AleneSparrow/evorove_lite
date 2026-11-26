@@ -5,6 +5,7 @@ from html import unescape
 import pytest
 
 from app import chat, llm, notify, outreach, widget
+from app.keys import store
 from app.db import connect, now
 from test_core import business, client, settings, signup
 
@@ -14,7 +15,9 @@ OFFER = 'We recover missed calls for clinics. Fixed project, no invented discoun
 
 
 def enable_widget(settings, sites='shop.example', enabled=1, notify_owner=0, accent='#ff4d1a'):
-    key = widget.ensure_key(settings, business(settings)['id'])
+    bid = business(settings)['id']
+    store(settings, bid, 'sk-ant-test-xxxx')
+    key = widget.ensure_key(settings, bid)
     with connect(settings.db_path) as db:
         db.execute(
             'UPDATE businesses SET widget_sites=?,widget_enabled=?,widget_notify=?,widget_accent=?,'

@@ -25,9 +25,11 @@ from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
 from . import billing, calendar, gmail, guards
+from . import llm as llm_api
 from .db import ROOT, connect, now
 from .keys import available
-from .llm import ask
+
+ask = llm_api.ask
 from .settings import decrypt_password, load
 
 SMTP_TIMEOUT = 15
@@ -250,7 +252,7 @@ def compose_reply(business, person, inbound, analysis, move, *, llm=None, settin
     text = ''
     if llm is not None or available(settings or load(), business['id']):
         try:
-            answer = (llm or ask)(
+            answer = (llm or llm_api.ask)(
                 prompt('sales_reply.md'),
                 json.dumps({'APPROVED_MOVE': move, 'ALLOWED_FACTS': facts,
                             'OBSERVED_PAIN': person['pain'], 'PROSPECT_NAME': usable_person_name(person['name']) or '',
@@ -732,7 +734,7 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
     analysis = dict(ANALYSIS_FIELDS)
     if llm is not None or available(settings, business['id']):
         try:
-            analysis = analysis_from((llm or ask)(
+            analysis = analysis_from((llm or llm_api.ask)(
                 prompt('sales_analysis.md'),
                 json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
                             'THREAD_SUBJECT': subject}, ensure_ascii=False),
@@ -778,7 +780,7 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
     analysis = dict(ANALYSIS_FIELDS)
     if llm is not None or available(settings, business_id):
         try:
-            analysis = analysis_from((llm or ask)(
+            analysis = analysis_from((llm or llm_api.ask)(
                 prompt('sales_analysis.md'),
                 json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
                             'THREAD_SUBJECT': subject}, ensure_ascii=False),
