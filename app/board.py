@@ -111,6 +111,7 @@ def save_settings(settings, business_id, fields):
         values['widget_sites'] = widget.sites_text(fields.get('widget_sites', ''))
         values['widget_enabled'] = int(fields.get('widget_enabled') == 'on')
         values['widget_notify'] = int(fields.get('widget_notify') == 'on')
+        values['widget_chat_link'] = int(fields.get('widget_chat_link') == 'on')
         values['widget_accent'] = widget.accent_value(fields.get('widget_accent'))
     for protocol in ('smtp', 'imap'):
         password = fields.get(protocol + '_password', '')

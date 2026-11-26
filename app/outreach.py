@@ -235,7 +235,7 @@ def validate(text, move, allowed_facts):
 
 
 def call_llm(fn, system, user, *, business_id, **kwargs):
-    """Pass business_id into llm.ask when the function accepts it (BYOK)."""
+    """TODO(byok): always pass business_id=; drop the signature probe once llm.ask requires it."""
     fn = fn or llm.ask
     try:
         params = inspect.signature(fn).parameters
@@ -414,7 +414,7 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
     person_id, address = person['id'], person['email']
     chat_link = False
     full = body
-    if move != GREET:
+    if move != GREET and int(business.get('widget_chat_link') or 0) == 1:
         from . import chat
         with connect(settings.db_path) as db:
             already = db.execute(

@@ -18,6 +18,7 @@
 <p class="field-hint">One domain per line. Empty means the widget does not answer. Include the host visitors actually use, for example shop.example.com.</p>
 <label class="checkbox"><input type="checkbox" name="widget_enabled" {% if business.widget_enabled %}checked{% endif %}>Show the chat on allowed websites</label>
 <label class="checkbox"><input type="checkbox" name="widget_notify" {% if business.widget_notify %}checked{% endif %}>Email me when a visitor starts a chat</label>
+<label class="checkbox"><input type="checkbox" name="widget_chat_link" {% if business.widget_chat_link %}checked{% endif %}>Include a personal chat link in reply emails</label>
 <label>Accent color<input id="widget-accent" type="color" name="widget_accent" value="{{ business.widget_accent or '#ff4d1a' }}"></label>
 <div id="widget-preview" class="widget-preview" data-accent="{{ business.widget_accent or '#ff4d1a' }}">
 <div class="widget-preview-panel" aria-hidden="true"><p class="widget-preview-head">{{ business.sender_name or business.name or 'Chat' }}</p><p class="widget-preview-bubble">Ask anything about this offer — I answer right away.</p></div>

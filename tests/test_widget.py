@@ -71,6 +71,16 @@ def test_settings_shows_embed_line_and_copy_code(client, settings):
     assert '<script src="https://testserver/widget.js" data-key="' + key + '" async></script>' in snippet
     assert 'id="widget-preview"' in page.text
     assert 'name="widget_accent"' in page.text
+    assert 'name="widget_chat_link"' in page.text
+    assert 'Include a personal chat link in reply emails' in page.text
+
+
+def test_same_origin_demo_can_omit_origin_header(client, settings, brain):
+    signup(client)
+    key = enable_widget(settings, sites='testserver')
+    config = client.get('/widget/config?key=' + key, headers={'Referer': 'https://testserver/widget/demo'})
+    assert config.status_code == 200
+    assert config.json()['ok'] is True
 
 
 def test_wrong_key_and_foreign_origin_are_refused(client, settings, brain):
@@ -84,6 +94,8 @@ def test_wrong_key_and_foreign_origin_are_refused(client, settings, brain):
     empty = enable_widget(settings, sites='')
     silenced = post_chat(client, empty, 'Hello there')
     assert silenced.status_code == 403
+    off = post_chat(client, enable_widget(settings, enabled=0), 'Hello there')
+    assert off.status_code == 403
     assert people_for(settings) == []
     assert brain.calls == []
 
@@ -130,6 +142,7 @@ def test_new_chat_creates_an_in_progress_card(client, settings, brain):
     payload = response.json()
     assert payload['ok'] is True
     assert payload['booking'] is False
+    assert payload['payment_url'] in (None, '')
     rows = people_for(settings)
     assert len(rows) == 1
     person = rows[0]
@@ -213,7 +226,7 @@ def test_owner_is_notified_of_a_new_chat(client, settings, brain, monkeypatch):
     assert '/app?person=' in sent[0][2]
 
 
-def test_no_key_pauses_without_calling_the_model(client, settings, brain, monkeypatch):
+def test_no_key_leaves_inbound_for_when_a_key_arrives(client, settings, brain, monkeypatch):
     signup(client)
     key = enable_widget(settings)
     monkeypatch.setattr(chat, 'ai_ready', lambda *args, **kwargs: False)
@@ -221,7 +234,11 @@ def test_no_key_pauses_without_calling_the_model(client, settings, brain, monkey
     assert response.status_code == 200
     assert "We'll reply by email shortly." in response.json()['notice']
     assert brain.calls == []
-    assert messages_for(settings, people_for(settings)[0]['id'])[0]['direction'] == 'in'
+    inbound = messages_for(settings, people_for(settings)[0]['id'])[0]
+    assert inbound['direction'] == 'in' and inbound['reply_processed'] == 0
+    with connect(settings.db_path) as db:
+        pending = outreach.pending_replies(db, business(settings)['id'])
+    assert [row['id'] for row in pending] == [inbound['id']]
 
 
 def test_widget_js_is_inert_without_a_key(client):
@@ -230,6 +247,7 @@ def test_widget_js_is_inert_without_a_key(client):
     text = script.text
     assert "if (!key) return" in text
     assert "attachShadow" in text
+    assert "/static/widget.css" in text
     demo = client.get('/widget/demo')
     assert demo.status_code == 200
     assert 'Harbor Dental' in demo.text
