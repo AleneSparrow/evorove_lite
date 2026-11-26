@@ -89,7 +89,7 @@ def test_migrations_and_health(client, settings):
         assert '014_provider_keys.sql' in applied
         assert '015_google_calendar.sql' in applied
         assert '016_calendar_book_links.sql' in applied
-        assert '016_widget_chat_link.sql' in applied
+        assert '017_widget_chat_link.sql' in applied
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
