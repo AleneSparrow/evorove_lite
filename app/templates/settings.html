@@ -6,6 +6,27 @@
 {% if request.query_params.get('gmail') == 'connected' %}<p role="status">Gmail connected.</p>{% endif %}
 {% if request.query_params.get('gmail') == 'disconnected' %}<p role="status">Gmail disconnected.</p>{% endif %}
 {% if request.query_params.get('gmail') == 'error' %}<p role="status">Gmail could not be connected. Try again.</p>{% endif %}
+{% if key_status == 'valid' %}<p role="status">Anthropic API key is valid.</p>{% elif key_status == 'invalid' %}<p role="status">That Anthropic API key is not valid.</p>{% elif key_status == 'credits_low' %}<p role="status">Anthropic says this key is out of credit. Add billing, then save the key again.</p>{% elif key_status == 'removed' %}<p role="status">Anthropic API key removed.</p>{% endif %}
+<fieldset><legend>AI key</legend>
+{% if platform_ai %}<p class="field-hint">This account uses Evorove’s Anthropic key. Client businesses bring their own.</p>
+{% else %}
+<p>AI usage this month: {{ ai_usage.tokens }} tokens, ~${{ ai_usage.usd_text }}</p>
+{% if ai_key and not replace_key %}
+<p class="key-status">Key · ••••{{ ai_key.last4 }} · <strong class="{% if ai_key.status == 'valid' %}key-valid{% else %}key-invalid{% endif %}">{% if ai_key.status == 'valid' %}Valid{% elif ai_key.status == 'credits_low' %}Out of credit{% else %}Invalid{% endif %}</strong></p>
+<div class="ai-actions"><a class="button secondary" href="/app/settings?replace=1">Replace</a>
+<form method="post" action="/app/settings/ai-key"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><button class="secondary" type="submit">Remove</button></form></div>
+{% else %}
+<form method="post" action="/app/settings/ai-key"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Anthropic API key<input type="password" name="anthropic_api_key" autocomplete="off" spellcheck="false"></label>
+<button type="submit">Save</button>{% if replace_key %} <a class="button secondary" href="/app/settings">Cancel</a>{% endif %}</form>
+<ol class="ai-steps">
+<li>Create an account at <a href="/app/anthropic/console">console.anthropic.com</a></li>
+<li>Open <a href="/app/anthropic/billing">Billing</a> and add credit</li>
+<li>Open <a href="/app/anthropic/keys">API Keys</a>, create a key, and paste it here</li>
+</ol>
+<p class="field-hint">Claude.ai login is not supported. Anthropic only allows API keys in other products.</p>
+{% endif %}{% endif %}
+</fieldset>
 <fieldset class="mailbox">
 <legend>Mailbox</legend>
 {% if business.gmail_status == 'connected' %}

@@ -6,12 +6,13 @@ import pytest
 
 from app import auth, billing, contacts, scheduler
 from app.db import connect, now
-from test_core import client, settings, signup, form, business
+from test_core import client, settings, signup, form, business, enable_ai
 
 
 def activate(settings, plan='starter', status='active'):
     with connect(settings.db_path) as db:
         db.execute('UPDATE businesses SET plan=?,subscription_status=?,brief=?,outreach_paused=0', (plan, status, 'US founders with visible pain'))
+    enable_ai(settings)
 
 
 @pytest.mark.parametrize('plan,status,allowed', [('starter','active',False), ('pro','active',True),

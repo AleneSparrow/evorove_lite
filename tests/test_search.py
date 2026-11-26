@@ -3,8 +3,9 @@ from uuid import uuid4
 
 import pytest
 
-from app import board, search
+from app import board, keys, search
 from app.db import connect, migrate, now
+from app.settings import load as load_settings
 
 BRIEF = (
     "Northwind sells field-service scheduling to US plumbing companies.\n"
@@ -93,6 +94,7 @@ def business(path, brief=BRIEF, bid=None):
     bid = bid or str(uuid4())
     with connect(path) as database:
         database.execute("INSERT INTO businesses (id,name,created_at,brief) VALUES (?,?,?,?)", (bid, "Northwind", now(), brief))
+    keys.store(load_settings(), bid, "test-key")
     return bid
 
 
@@ -619,7 +621,7 @@ def test_more_than_three_grounded_segments_are_truncated_to_three(monkeypatch):
         ],
     }
     monkeypatch.setattr(search, "ask", lambda *a, **k: offer)
-    facts, segments, forbidden = search._read_offer([("brief", body)])
+    facts, segments, forbidden = search._read_offer([("brief", body)], "biz")
     assert facts["product"] == "field-service scheduling"
     assert len(segments) == 3
     assert [item["label"] for item in segments] == [
@@ -640,4 +642,4 @@ def test_fewer_than_two_grounded_segments_is_a_clear_rejection(monkeypatch):
     monkeypatch.setattr(search, "ask", lambda *a, **k: offer)
     body = "Owners of plumbing companies still book jobs by phone. This covers field-service scheduling."
     with pytest.raises(search.OfferRejected):
-        search._read_offer([("brief", body)])
+        search._read_offer([("brief", body)], "biz")

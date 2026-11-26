@@ -1,5 +1,6 @@
 {% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Metrics · Evorove{% endblock %}{% block content %}
 <div class="page-heading"><div><p class="eyebrow">{{ business.name }}</p><h1>What happened.</h1><p>Today, the last 7 days, and the last 30 days. Times are UTC, and today starts at midnight UTC. Each column counts what happened in that window.</p></div><a class="button secondary" href="/app">Back to the board</a></div>
+<section class="usage-card"><p class="eyebrow">AI usage</p><p>AI usage this month: {{ ai_usage.tokens }} tokens, ~${{ ai_usage.usd_text }}</p></section>
 <div class="table-scroll"><table>
 <thead><tr><th scope="col">Step</th>{% for label in columns %}<th scope="col">{{ label }}</th>{% endfor %}</tr></thead>
 <tbody>{% for row in rows %}<tr><th scope="row">{{ row.label }}</th>{% for cell in row.cells %}<td>{{ cell.count }}{% if cell.rate is not none %}<br><small class="muted">{{ cell.rate }}% of the previous step</small>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>

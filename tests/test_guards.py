@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app import board, guards
+from app import board, guards, keys
 from app.db import connect, migrate, now
 from app.settings import Settings, encrypt_password
 
@@ -41,6 +41,7 @@ def make_business(settings, **over):
     with connect(settings.db_path) as db:
         db.execute('INSERT INTO businesses({}) VALUES ({})'.format(
             ','.join(fields), ','.join('?' * len(fields))), tuple(fields.values()))
+    keys.store(settings, fields['id'], 'sk-ant-test-xxxx')
     return fields
 
 
@@ -64,6 +65,12 @@ def add_out_messages(settings, person_id, count, stamp=None, move='greet'):
             db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at)"
                        ' VALUES (?,?,\'out\',\'s\',\'b\',?,?)',
                        (str(uuid4()), person_id, move, stamp or now()))
+
+
+def test_missing_ai_key_blocks_send(settings):
+    make_business(settings)
+    keys.remove(settings, 'biz-1')
+    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (False, 'ai_key_required')
 
 
 def test_recipient_zone_table():

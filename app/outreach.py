@@ -246,7 +246,7 @@ def compose_reply(business, person, inbound, analysis, move, *, llm=None):
                         'SELLER': business['sender_name'] or business['name'],
                         'ANALYSIS': analysis, 'CUSTOMER_CONTENT': inbound[:TEXT_LIMIT]},
                        ensure_ascii=False),
-            schema=REPLY_SCHEMA, purpose='sales_reply')
+            schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
         if isinstance(answer, dict):
             text = str(answer.get('body') or '')
     except Exception:
@@ -660,7 +660,7 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
             prompt('sales_analysis.md'),
             json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
                         'THREAD_SUBJECT': subject}, ensure_ascii=False),
-            schema=ANALYSIS_SCHEMA, purpose='sales_analysis'))
+            schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
     except Exception:
         pass  # an unreadable analysis keeps discovery going; it never invents readiness
     if analysis['hostile']:

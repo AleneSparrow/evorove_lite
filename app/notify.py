@@ -60,6 +60,15 @@ def system_email(settings, recipient, subject, body):
     return True
 
 
+def owner_email(settings, business_id, subject, body):
+    with connect(settings.db_path) as db:
+        row = db.execute("SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at",
+                         (business_id,)).fetchone()
+    if not row:
+        return False
+    return system_email(settings, row['email'], subject, body)
+
+
 def daily_summary(settings, current=None):
     current = current or datetime.now(timezone.utc)
     since = (current - timedelta(hours=24)).isoformat()

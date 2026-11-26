@@ -12,7 +12,7 @@ from starlette.requests import Request
 from app import auth, board, notify, scheduler
 from app.db import connect, now
 from app.main import create_app
-from test_core import client, settings, signup, form, business
+from test_core import client, settings, signup, form, business, enable_ai
 
 
 def add_person(settings, bid, stage='cold', name='Alice'):
@@ -112,6 +112,9 @@ def test_settings_page_shows_mailbox_hints(client):
     assert 'Other email provider' in page
     assert 'No servers, ports, or passwords to type.' in page
     assert 'Google Workspace: SMTP smtp.gmail.com' not in page
+    assert 'AI key' in page
+    assert 'Anthropic API key' in page
+    assert '/app/anthropic/keys' in page
     assert 'New mailboxes start slow: 10 emails on day one, +5 each day, up to your daily limit. This protects your sender reputation.' in page
     assert 'While paused, nothing is sent and replies are not answered.' in page
     assert 'deliverab' not in page.lower()
@@ -134,6 +137,7 @@ def test_find_people_runs_in_background_and_surfaces_failure(client, settings, m
     assert form(client, '/app', '/app/find-people').status_code == 403
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',brief='US founders'")
+    enable_ai(settings, bid)
     called = []
     monkeypatch.setattr(scheduler.search, 'run_search', lambda business_id: called.append(business_id) or [{}, {}])
     assert form(client, '/app', '/app/find-people').status_code == 303
@@ -161,6 +165,7 @@ def test_search_preview_is_dry_run_and_has_no_send_actions(client, settings, mon
     bid = business(settings)['id']
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',brief='US service founders'")
+    enable_ai(settings, bid)
     calls = []
     candidates = [{
         'company': 'North Star LLC', 'website': 'https://north.example', 'us_state': 'TX',
@@ -192,6 +197,7 @@ def test_search_preview_failure_hides_exception_message(client, settings, monkey
     signup(client)
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',brief='US founders'")
+    enable_ai(settings)
     def fail(*args, **kwargs):
         raise RuntimeError('SECRET-MUST-NOT-LEAK')
     monkeypatch.setattr('app.main.search.run_search', fail)
@@ -276,6 +282,7 @@ def test_scheduler_due_times_dedup_and_failure(client, settings, monkeypatch):
     assert scheduled == []  # unpaid and paused
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',outreach_paused=0")
+    enable_ai(settings, bid)
     client.portal.call(jobs.tick, clock)
     assert [kind for _, kind, _ in scheduled] == ['search', 'send', 'poll']  # 08:00 Eastern, even though owner time is 20:00
     scheduled.clear()

@@ -94,6 +94,8 @@ def test_customer_path(monkeypatch, tmp_path):
                 'updated_at': '2026-11-03T10:00:00Z', 'test_mode': True}},
         }
         assert webhook(client, settings, activation).status_code == 200
+        from app.keys import store
+        store(settings, bid, 'sk-ant-test-xxxx')
         assert submit(
             client, '/app/settings', postal_address='12 Main Street, Austin, TX 78701',
             offer_text='Acme installs a documented lead follow-up workflow.',
@@ -142,7 +144,7 @@ def test_customer_path(monkeypatch, tmp_path):
             pytest.xfail('feat/outreach is not merged: first-letter and reply steps are interface stubs')
 
         outreach._SETTINGS = settings
-        def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose):
+        def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose, **_):
             if purpose == 'sales_analysis':
                 return {'problem': 'Slow lead follow-up', 'desired_outcome': 'Faster qualified replies',
                         'objection': '', 'objection_cause': '', 'ready': True,

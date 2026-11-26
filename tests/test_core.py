@@ -44,6 +44,13 @@ def business(settings):
         return dict(db.execute('SELECT * FROM businesses').fetchone())
 
 
+def enable_ai(settings, business_id=None, key='sk-ant-test-xxxx'):
+    from app.keys import store
+    bid = business_id or business(settings)['id']
+    store(settings, bid, key)
+    return bid
+
+
 def event(bid, test=False, stamp='2026-11-03T10:00:00Z', status='active'):
     return {'meta': {'event_name': 'subscription_created', 'custom_data': {'business_id': bid}, 'test_mode': test},
             'data': {'type': 'subscriptions', 'id': 'sub-1', 'attributes': {'variant_id': 100, 'customer_id': 7,
@@ -78,6 +85,7 @@ def test_migrations_and_health(client, settings):
         assert '010_client_metrics.sql' in applied
         assert '012_meeting_slot.sql' in applied
         assert '013_gmail_connect.sql' in applied
+        assert '014_provider_keys.sql' in applied
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
@@ -469,6 +477,6 @@ def test_env_example_has_only_empty_values():
     assert {'MARKET_SIGNALS=', 'PER_RUN_TOKEN_BUDGET=', 'EXTRA_ALLOWED_ORIGINS=',
             'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'TRIAL_MAX_SENDS=',
             'TRIAL_MAX_SEARCH_RUNS=', 'GOOGLE_CLIENT_ID=', 'GOOGLE_CLIENT_SECRET=',
-            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET='} <= set(entries)
-    assert len(entries) == 33
+            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET=', 'MODEL_PRICES_PATH='} <= set(entries)
+    assert len(entries) == 34
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)

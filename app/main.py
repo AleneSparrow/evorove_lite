@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, contacts, gmail, outreach, search, social
+from . import auth, billing, board, contacts, gmail, keys, outreach, search, social
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -303,6 +303,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s),
                       trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
                       trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
+                      ai_ready=keys.available(s, bid),
                       person=board.person(s, bid, selected) if selected else None)
 
     @app.get('/app/people/{person_id}')
@@ -339,7 +340,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
-        return render(request, 'metrics.html', business=board.business(s, bid), **board.metrics(s, bid))
+        return render(request, 'metrics.html', business=board.business(s, bid),
+                      ai_usage=keys.month_usage(s, bid), **board.metrics(s, bid))
 
     @app.get('/dashboard')
     def dashboard_page(request: Request):
@@ -371,6 +373,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         billing.require_search(business, settings=s)
         if billing.trial_view(business, s)['search_blocked']:
             raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
+        if not keys.available(s, user['business_id']):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         if not business['brief']:
             raise HTTPException(400, 'Add a search brief in Settings first')
         request.app.state.scheduler.dispatch(user['business_id'], 'search')
@@ -383,6 +387,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         billing.require_search(board.business(s, user['business_id']), settings=s)
+        if not keys.available(s, user['business_id']):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         return render(request, 'search_preview.html',
                       preview=request.app.state.search_previews.get(user['business_id']))
 
@@ -391,6 +397,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         billing.require_search(board.business(s, user['business_id']), settings=s)
+        if not keys.available(s, user['business_id']):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         return render(request, 'search_preview_results.html',
                       preview=request.app.state.search_previews.get(user['business_id']))
 
@@ -404,6 +412,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         billing.require_search(business, settings=s)
         if billing.trial_view(business, s)['search_blocked']:
             raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
+        if not keys.available(s, bid):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
         if not business['brief']:
             raise HTTPException(400, 'Add a search brief in Settings first')
         current = request.app.state.search_previews.get(bid)
@@ -460,12 +470,31 @@ def create_app(settings=None, *, scheduler_enabled=True):
         url = await run_in_threadpool(billing.portal, s, user)
         return RedirectResponse(url, status_code=303)
 
+    ANTHROPIC_CONSOLE = {
+        'console': 'https://console.anthropic.com/',
+        'billing': 'https://console.anthropic.com/settings/billing',
+        'keys': 'https://console.anthropic.com/settings/keys',
+    }
+
+    @app.get('/app/anthropic/{page}')
+    def anthropic_console(request: Request, page: str):
+        auth.current_user(request.app.state.settings, request)
+        url = ANTHROPIC_CONSOLE.get(page)
+        if not url:
+            raise HTTPException(404, 'Unknown page')
+        return RedirectResponse(url, status_code=303)
+
     @app.get('/app/settings')
     def settings_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'settings.html', business=board.business(s, user['business_id']),
-                      sign_in_methods=auth.sign_in_methods(s, user['id']))
+        bid = user['business_id']
+        return render(request, 'settings.html', business=board.business(s, bid),
+                      sign_in_methods=auth.sign_in_methods(s, user['id']),
+                      ai_key=keys.public_view(s, bid), ai_usage=keys.month_usage(s, bid),
+                      platform_ai=keys.uses_platform(s, bid),
+                      replace_key=request.query_params.get('replace') == '1',
+                      key_status=request.query_params.get('key'))
 
     @app.post('/app/settings')
     async def update_settings(request: Request):
@@ -524,6 +553,23 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(gmail.disconnect, s, user['business_id'])
         return RedirectResponse('/app/settings?gmail=disconnected', status_code=303)
+
+    @app.post('/app/settings/ai-key')
+    async def save_ai_key(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        if keys.uses_platform(s, bid):
+            raise HTTPException(400, 'This account uses the platform Anthropic key')
+        if fields.get('action') == 'remove':
+            await run_in_threadpool(keys.remove, s, bid)
+            return RedirectResponse('/app/settings?key=removed', status_code=303)
+        try:
+            view = await run_in_threadpool(keys.save, s, bid, fields.get('anthropic_api_key', ''))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse('/app/settings?key=' + view['status'], status_code=303)
 
     @app.get('/faq')
     @app.get('/terms')
