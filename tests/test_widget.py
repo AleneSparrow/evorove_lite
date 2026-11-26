@@ -385,6 +385,10 @@ def test_widget_offers_the_same_slots_as_a_letter_and_books_one(client, settings
     assert len(rows) == 1
     assert rows[0][0].startswith(expected[0]['start'].astimezone(timezone.utc).isoformat()[:19])
     assert google.created[0]['attendees'][0]['email'] == 'jane@clinic.example'
+    assert google.params[0].get('sendUpdates') == 'all'
+    assert 'jane@clinic.example' in google.created[0]['description']
+    assert 'Name: Jane Rivera' in google.created[0]['description']
+    assert '/app?person=' + person['id'] in google.created[0]['description']
     assert 'visitor.invalid' not in str(google.created)
 
 
@@ -485,9 +489,11 @@ def test_whatsapp_without_an_email_still_books(client, settings, monkeypatch):
     from test_chat import _freeze_calendar, _meeting_ask
 
     signup(client)
-    key = enable_widget(settings)
+    key = enable_widget(settings, notify_owner=1)
     bid = business(settings)['id']
     attach(settings, bid, calendar_meeting_kind='google_meet')
+    mailed = []
+    monkeypatch.setattr('app.notify.system_email', lambda *args, **kwargs: mailed.append(args) or True)
     _freeze_calendar(monkeypatch)
     google = FakeGoogle()
     monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
@@ -516,7 +522,18 @@ def test_whatsapp_without_an_email_still_books(client, settings, monkeypatch):
     assert 'Calendar disconnected' not in body
     assert 'visitor.invalid' not in body
     assert google.created and 'attendees' not in google.created[0]
+    assert 'sendUpdates' not in google.params[0]
+    description = google.created[0]['description']
+    assert 'WhatsApp' in description and '+1 305 555 0100' in description
+    assert '/app?person=' + person['id'] in description
+    assert 'visitor.invalid' not in description
     with connect(settings.db_path) as db:
         assert db.execute(
             "SELECT COUNT(*) FROM meetings WHERE business_id=? AND status='booked'", (bid,)).fetchone()[0] == 1
+    notes = [item for item in mailed if item[2] == 'Meeting booked']
+    assert len(notes) == 1
+    assert 'WhatsApp' in notes[0][3] and '+1 305 555 0100' in notes[0][3]
+    card = client.get('/app/people/' + person['id'])
+    assert 'Meeting booked' in card.text and 'WhatsApp' in card.text
+    assert 'Meetings booked' in client.get('/dashboard').text
 

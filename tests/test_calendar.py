@@ -41,6 +41,7 @@ class FakeGoogle:
         self.refresh_status = refresh_status
         self.freebusy_status = freebusy_status
         self.created = []
+        self.params = []
         self.revoked = False
 
     def post(self, url, **kwargs):
@@ -53,6 +54,7 @@ class FakeGoogle:
             return FakeResp({'calendars': {'primary': {'busy': self.busy}}}, self.freebusy_status)
         if '/events' in url:
             self.created.append(kwargs.get('json') or {})
+            self.params.append(kwargs.get('params') or {})
             return FakeResp(self.event)
         return FakeResp({})
 

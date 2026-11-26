@@ -273,6 +273,12 @@ def book(db, biz, person, token, settings=None, client=None, now=None):
          start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat(),
          guest_tz, event.get('id'), meet_link, location))
     db.commit()
+    if settings is not None:
+        from .notify import meeting_booked
+        meeting_booked(settings, biz, person, {
+            'starts_at': start.astimezone(timezone.utc).isoformat(),
+            'timezone': guest_tz,
+        })
     return {
         'id': meeting_id,
         'starts_at': start.astimezone(timezone.utc).isoformat(),
@@ -465,6 +471,25 @@ def freebusy(db, biz, settings=None, client=None, now=None):
         raise Disconnected('Calendar disconnected') from exc
 
 
+def _event_description(settings, biz, person, guest):
+    """Name, mailbox, fast contact, and the Evorove card. Nothing invented."""
+    lines = []
+    name = (person.get('name') or '').strip()
+    if name and name != 'Website visitor':
+        lines.append('Name: ' + name)
+    if guest:
+        lines.append('Email: ' + guest)
+    channel = (person.get('preferred_contact') or '').strip()
+    detail = (person.get('contact_value') or person.get('phone') or '').strip()
+    if channel or detail:
+        lines.append('Fastest contact: ' + ' '.join(part for part in (channel, detail) if part))
+    if settings is not None and person.get('id'):
+        lines.append('Card: ' + settings.base_url.rstrip('/') + '/app?person=' + person['id'])
+    if _meeting_kind(biz) == 'phone':
+        lines.append('Phone call')
+    return '\n'.join(lines)
+
+
 def create_event(db, biz, person, start, end, settings=None, client=None):
     access = refresh_access(db, biz, settings=settings, client=client)
     calendar_id = biz['google_calendar_id'] or 'primary'
@@ -473,6 +498,7 @@ def create_event(db, biz, person, start, end, settings=None, client=None):
     guest = real_email((person or {}).get('email'))
     body = {
         'summary': f"Meeting with {person.get('name') or guest or 'guest'}",
+        'description': _event_description(settings, biz, person, guest),
         'start': {'dateTime': start.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'), 'timeZone': 'UTC'},
         'end': {'dateTime': end.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'), 'timeZone': 'UTC'},
     }
@@ -487,10 +513,10 @@ def create_event(db, biz, person, start, end, settings=None, client=None):
         }
     elif kind == 'in_person' and biz.get('calendar_location'):
         body['location'] = biz['calendar_location']
-    elif kind == 'phone':
-        body['description'] = 'Phone call'
     http = client or httpx.Client(timeout=20)
     params = {'conferenceDataVersion': 1} if kind == 'google_meet' else {}
+    if guest:
+        params['sendUpdates'] = 'all'
     try:
         response = http.post(
             f'https://www.googleapis.com/calendar/v3/calendars/{calendar_id}/events',

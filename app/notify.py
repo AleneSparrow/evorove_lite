@@ -150,6 +150,37 @@ def calendar_reconnect(settings, business_id):
         return False
 
 
+def meeting_booked(settings, business, person, meeting, *, send=None):
+    """One note to the owner when a meeting is booked, if they asked to be emailed."""
+    if not int((business or {}).get('widget_notify') or 0):
+        return False
+    with connect(settings.db_path) as db:
+        row = db.execute(
+            "SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at LIMIT 1",
+            (business['id'],)).fetchone()
+    if not row:
+        return False
+    from .board import format_meeting_start
+    from .people_card import shown_email
+    when = format_meeting_start(
+        (meeting or {}).get('starts_at'),
+        (meeting or {}).get('timezone') or business.get('calendar_timezone'))
+    who = (person.get('name') or '').strip()
+    if who == 'Website visitor':
+        who = ''
+    who = who or shown_email(person.get('email')) or 'A website visitor'
+    how = ' '.join(part for part in (
+        (person.get('preferred_contact') or '').strip(),
+        (person.get('contact_value') or person.get('phone') or '').strip(),
+    ) if part) or shown_email(person.get('email')) or 'the contact on the card'
+    url = settings.base_url.rstrip('/') + '/app?person=' + person['id']
+    body = who + ' is booked for ' + (when or 'a new time') + '.\nReach them: ' + how + '\nCard: ' + url + '\n'
+    try:
+        return (send or system_email)(settings, row[0], 'Meeting booked', body)
+    except Exception:
+        return False
+
+
 def new_chat(settings, business, person, *, send=None):
     """Tell the owner a visitor started a website chat. Never include message text."""
     if not int(business.get('widget_notify') or 0):
