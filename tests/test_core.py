@@ -463,6 +463,7 @@ def test_env_example_has_only_empty_values():
     from app.db import ROOT
     entries = (ROOT / '.env.example').read_text().splitlines()
     assert {'MARKET_SIGNALS=', 'PER_RUN_TOKEN_BUDGET=', 'EXTRA_ALLOWED_ORIGINS=',
-            'OPERATOR_NAME=', 'OPERATOR_ADDRESS='} <= set(entries)
-    assert len(entries) == 27
+            'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'GOOGLE_CLIENT_ID=', 'GOOGLE_CLIENT_SECRET=',
+            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET='} <= set(entries)
+    assert len(entries) == 31
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)
