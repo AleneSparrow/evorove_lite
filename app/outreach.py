@@ -114,15 +114,60 @@ SAFE_FALLBACK = {
 }
 
 CALENDAR_HOLD = 'Let me check my calendar and get back to you with a time.'
-CONTACT_ASK = 'I can book a time once I have your name and email. What name and email should I use?'
+BOTH_ASK = (
+    "I can hold a time once I know how to reach you. What's the best email for the calendar invitation, "
+    "and the fastest way to reach you — phone, WhatsApp, Telegram, anything that works?"
+)
+EMAIL_ASK = (
+    "What's the best email for the calendar invitation? If you'd rather not share one, "
+    "we can still book the time and I'll use the contact you already gave me."
+)
 
 
 def guest_email(person):
-    """A real mailbox. Placeholder visitor addresses cannot be booked."""
-    email = ((person or {}).get('email') or '').strip().lower()
-    if not email or '@' not in email or email.endswith('.invalid') or any(ch.isspace() for ch in email):
+    """A real mailbox. Placeholders cannot be invited."""
+    return people_card.real_email((person or {}).get('email'))
+
+
+def reach_ready(person):
+    return any((person.get(key) or '').strip() for key in ('phone', 'preferred_contact', 'contact_value'))
+
+
+def booking_gap(settings, person):
+    """What is still missing before a time can be offered. None means offer the slots.
+
+    An email is enough. A fast contact is enough after we have asked once for an
+    email. With neither, the buyer is asked for both and sees no times.
+    """
+    if not person:
+        return 'both'
+    if guest_email(person):
         return None
-    return email
+    if not reach_ready(person):
+        return 'both'
+    with connect(settings.db_path) as db:
+        asked = db.execute(
+            "SELECT 1 FROM log WHERE person_id=? AND event='booking_email_asked'",
+            (person['id'],)).fetchone()
+    return None if asked else 'email'
+
+
+def meeting_confirmation(business, person, meeting):
+    """Date in the stored timezone, the Meet link or address, and how we will reach them."""
+    when = calendar.format_when(meeting, (meeting or {}).get('timezone') or business.get('calendar_timezone'))
+    lines = ['You are booked for ' + (when or 'the time you chose') + '.']
+    link = (meeting or {}).get('meet_link') or ''
+    if str(link).startswith('https://'):
+        lines.append(link)
+    elif (meeting or {}).get('location'):
+        lines.append(meeting['location'])
+    if guest_email(person):
+        lines.append('A calendar invitation is on its way.')
+    else:
+        how = ((person.get('preferred_contact') or person.get('phone') or person.get('contact_value')
+                 or 'the contact you gave me')).strip()
+        lines.append('I will reach you by ' + how + '.')
+    return '\n'.join(lines)
 
 ANALYSIS_FIELDS = {'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
                    'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False}
@@ -308,18 +353,24 @@ def _apply_slot_choice(body, count):
     return f'{cleaned}\n\n{line}' if line else cleaned
 
 
-def ask_booking_contact(business, person, inbound, *, llm=None, settings=None, strict=False):
-    """Ask for a name and email. No times and no links until a real mailbox exists."""
+def ask_booking_contact(business, person, inbound, *, llm=None, settings=None, strict=False, gap='both'):
+    """One natural question for whatever contact is still missing. No times and no links."""
     settings = settings or load()
     text = ''
+    if gap == 'email':
+        instruction = 'Ask only for an email so a calendar invitation can be sent. Say the time can still be booked without one. Do not offer times.'
+    else:
+        instruction = (
+            'Ask, in one question, for an email so a calendar invitation can be sent, and for the fastest way '
+            'to reach them (phone, WhatsApp, Telegram, or anything that works). Do not offer times.')
     if llm is not None or available(settings, business['id']):
         try:
             answer = (llm or llm_api.ask)(
                 prompt('sales_reply.md'),
                 json.dumps({'APPROVED_MOVE': ASK_DISCOVERY, 'ALLOWED_FACTS': '',
-                            'OBSERVED_PAIN': person.get('pain') or '', 'PROSPECT_NAME': '',
+                            'OBSERVED_PAIN': person.get('pain') or '', 'PROSPECT_NAME': person.get('name') or '',
                             'SELLER': business.get('sender_name') or business.get('name') or '',
-                            'ANALYSIS': 'Ask for the visitor name and email before offering a time. Do not offer times.',
+                            'ANALYSIS': instruction,
                             'CUSTOMER_CONTENT': (inbound or '')[:TEXT_LIMIT]}, ensure_ascii=False),
                 schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
             if isinstance(answer, dict):
@@ -328,16 +379,28 @@ def ask_booking_contact(business, person, inbound, *, llm=None, settings=None, s
             if strict:
                 raise
             text = ''
-    if 'email' not in text.lower() or '/book/' in text or 'http' in text.lower():
-        text = CONTACT_ASK
+    folded = text.lower()
+    covers = 'email' in folded and '/book/' not in text and 'http' not in folded
+    if gap != 'email':
+        covers = covers and any(word in folded for word in ('whatsapp', 'telegram', 'fastest', 'phone'))
+    if not covers:
+        text = EMAIL_ASK if gap == 'email' else BOTH_ASK
+    with connect(settings.db_path) as db:
+        if not db.execute(
+                "SELECT 1 FROM log WHERE person_id=? AND event='booking_email_asked'",
+                (person['id'],)).fetchone():
+            db.execute(
+                "INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)",
+                (business['id'], person['id'], 'booking_email_asked', gap, now()))
     return _sign(business, text)
 
 
 def _with_slots(body, move, business, person, settings, google, now_utc):
     if move != BOOK_MEETING or not settings:
         return body
-    if not guest_email(person):
-        return CONTACT_ASK
+    gap = booking_gap(settings, person)
+    if gap:
+        return EMAIL_ASK if gap == 'email' else BOTH_ASK
     with connect(settings.db_path) as db:
         full = calendar.load_business(db, business['id'])
         try:
@@ -782,9 +845,10 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
             person = dict(fresh)
         choice = calendar.parse_choice(text)
         if choice and calendar.connected(full):
-            if not guest_email(person):
+            gap = booking_gap(settings, person)
+            if gap:
                 return ASK_DISCOVERY, ask_booking_contact(
-                    full, person, text, llm=llm, settings=settings, strict=strict)
+                    full, person, text, llm=llm, settings=settings, strict=strict, gap=gap)
             offer = calendar.latest_offer(db, person['id'])
             if offer and 1 <= choice <= len(offer['slots']):
                 try:
@@ -797,6 +861,8 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
                 else:
                     move = MEETING_BOOKED if booked else BOOK_MEETING
                 analysis = dict(ANALYSIS_FIELDS)
+                if booked and not guest_email(person):
+                    return MEETING_BOOKED, _sign(full, meeting_confirmation(full, person, booked))
                 return move, compose_reply(
                     full, person, text, analysis, move, llm=llm, settings=settings, google=google,
                     now_utc=now_utc, strict=strict)
@@ -816,9 +882,11 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
     if analysis['hostile']:
         return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
     move = decide(analysis, sent_moves, full)
-    if move == BOOK_MEETING and not guest_email(person):
-        return ASK_DISCOVERY, ask_booking_contact(
-            full, person, text, llm=llm, settings=settings, strict=strict)
+    if move == BOOK_MEETING:
+        gap = booking_gap(settings, person)
+        if gap:
+            return ASK_DISCOVERY, ask_booking_contact(
+                full, person, text, llm=llm, settings=settings, strict=strict, gap=gap)
     return move, compose_reply(
         full, person, text, analysis, move, llm=llm, settings=settings, google=google,
         now_utc=now_utc, strict=strict)
@@ -837,10 +905,12 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL", (person['id'],))}
         full = calendar.load_business(db, business_id) or dict(business)
         choice = calendar.parse_choice(text)
-        if choice and not guest_email(person):
-            return _send_reply(settings, full, person, in_reply_to, references, subject, text,
-                               dict(ANALYSIS_FIELDS), ASK_DISCOVERY, send, llm, now_utc, google, thread_id,
-                               prepared=ask_booking_contact(full, person, text, llm=llm, settings=settings))
+        if choice:
+            gap = booking_gap(settings, person)
+            if gap:
+                return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+                                   dict(ANALYSIS_FIELDS), ASK_DISCOVERY, send, llm, now_utc, google, thread_id,
+                                   prepared=ask_booking_contact(full, person, text, llm=llm, settings=settings, gap=gap))
         if choice:
             offer = calendar.latest_offer(db, person['id'])
             if offer and 1 <= choice <= len(offer['slots']):
@@ -856,8 +926,9 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
                 else:
                     move = MEETING_BOOKED if booked else BOOK_MEETING
                 analysis = dict(ANALYSIS_FIELDS)
+                prepared = _sign(full, meeting_confirmation(full, person, booked)) if booked and not guest_email(person) else None
                 return _send_reply(settings, full, person, in_reply_to, references, subject, text,
-                                   analysis, move, send, llm, now_utc, google, thread_id)
+                                   analysis, move, send, llm, now_utc, google, thread_id, prepared=prepared)
     analysis = dict(ANALYSIS_FIELDS)
     if llm is not None or available(settings, business_id):
         try:
@@ -875,9 +946,11 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
         return True  # the thread is closed; there is nothing left to retry
     move = decide(analysis, sent_moves, full)
     prepared = None
-    if move == BOOK_MEETING and not guest_email(person):
-        prepared = ask_booking_contact(full, person, text, llm=llm, settings=settings)
-        move = ASK_DISCOVERY
+    if move == BOOK_MEETING:
+        gap = booking_gap(settings, person)
+        if gap:
+            prepared = ask_booking_contact(full, person, text, llm=llm, settings=settings, gap=gap)
+            move = ASK_DISCOVERY
     return _send_reply(settings, full, person, in_reply_to, references, subject, text,
                        analysis, move, send, llm, now_utc, google, thread_id, prepared=prepared)
 

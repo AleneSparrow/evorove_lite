@@ -428,6 +428,7 @@ def test_widget_asks_for_email_before_it_offers_a_time(client, settings, monkeyp
     asked = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
     body = asked.json()['messages'][-1]['body']
     assert 'email' in body.lower()
+    assert any(word in body.lower() for word in ('whatsapp', 'fastest', 'telegram', 'phone'))
     assert '/book/' not in body
     assert 'Calendar disconnected' not in body
     person = people_for(settings)[0]
@@ -476,4 +477,46 @@ def test_a_contact_mentioned_mid_chat_lands_on_the_card(client, settings, monkey
     assert 'WhatsApp' in card.text
     assert '+1 305 555 0100' in card.text
     assert 'visitor.invalid' not in card.text
+
+
+def test_whatsapp_without_an_email_still_books(client, settings, monkeypatch):
+    from app import calendar
+    from test_calendar import FakeGoogle, attach
+    from test_chat import _freeze_calendar, _meeting_ask
+
+    signup(client)
+    key = enable_widget(settings)
+    bid = business(settings)['id']
+    attach(settings, bid, calendar_meeting_kind='google_meet')
+    _freeze_calendar(monkeypatch)
+    google = FakeGoogle()
+    monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
+    monkeypatch.setattr(llm, 'ask', _with_contacts(_meeting_ask))
+    monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    opened = post_chat(client, key, 'Can we schedule a call?')
+    asked = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
+    question = asked.json()['messages'][-1]['body']
+    assert 'email' in question.lower()
+    assert any(word in question.lower() for word in ('whatsapp', 'fastest', 'telegram'))
+    assert '/book/' not in question
+    assert 'Calendar disconnected' not in question
+    reached = post_chat(client, key, 'WhatsApp +1 305 555 0100', visitor=opened.json()['visitor'])
+    person = people_for(settings)[0]
+    assert person['preferred_contact'] == 'WhatsApp'
+    assert person['phone'] == '+1 305 555 0100'
+    assert '@' not in (person['email'] or '')
+    offer = reached.json()['messages'][-1]['body']
+    assert '/book/' in offer
+    booked = post_chat(client, key, '1', visitor=opened.json()['visitor'])
+    body = booked.json()['messages'][-1]['body']
+    assert 'You are booked' in body
+    assert 'invitation' not in body.lower()
+    assert 'WhatsApp' in body
+    assert 'https://meet.google.com/' in body
+    assert 'Calendar disconnected' not in body
+    assert 'visitor.invalid' not in body
+    assert google.created and 'attendees' not in google.created[0]
+    with connect(settings.db_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM meetings WHERE business_id=? AND status='booked'", (bid,)).fetchone()[0] == 1
 

@@ -242,8 +242,12 @@ def latest_offer(db, person_id):
 
 def book(db, biz, person, token, settings=None, client=None, now=None):
     """Re-check free/busy, create the Google event, insert meetings row."""
-    email = ((person or {}).get('email') or '').strip().lower()
-    if not email or '@' not in email or email.endswith('.invalid'):
+    fresh = db.execute('SELECT * FROM people WHERE id=?', ((person or {}).get('id'),)).fetchone()
+    if fresh:
+        person = dict(fresh)
+    from .people_card import real_email
+    has_reach = any((person.get(key) or '').strip() for key in ('phone', 'preferred_contact', 'contact_value'))
+    if not real_email(person.get('email')) and not has_reach:
         return None
     if not connected(biz):
         raise Disconnected('Calendar disconnected')
@@ -465,8 +469,8 @@ def create_event(db, biz, person, start, end, settings=None, client=None):
     access = refresh_access(db, biz, settings=settings, client=client)
     calendar_id = biz['google_calendar_id'] or 'primary'
     kind = _meeting_kind(biz)
-    email = (person.get('email') or '') if person else ''
-    guest = email if email and not email.endswith('.invalid') else None
+    from .people_card import real_email
+    guest = real_email((person or {}).get('email'))
     body = {
         'summary': f"Meeting with {person.get('name') or guest or 'guest'}",
         'start': {'dateTime': start.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z'), 'timeZone': 'UTC'},
