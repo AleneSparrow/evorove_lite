@@ -45,7 +45,7 @@ def static_cache_control(path):
     not re-downloaded on every page load."""
     if path == "/favicon.ico":
         return "public, max-age=604800"
-    if path == "/widget.js":
+    if path == "/widget.js" or path == "/static/widget.css":
         return "public, max-age=3600"
     if not path.startswith("/static/"):
         return "no-store"
@@ -435,7 +435,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
 
     @app.get("/widget/config")
     def widget_config(request: Request, key: str = ""):
-        status, payload, business = widget.config(request.app.state.settings, request.headers.get("origin"), key)
+        origin = widget.request_origin(request.headers.get("origin"), request.headers.get("referer"))
+        status, payload, business = widget.config(request.app.state.settings, origin, key)
         return widget_json(request, payload, status, business)
 
     @app.get("/widget/demo")
@@ -455,7 +456,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                 raise HTTPException(413, "Form is too large")
         fields = {key: values[0] for key, values in parse_qs(body.decode(), keep_blank_values=True).items()}
         s = request.app.state.settings
-        origin = request.headers.get("origin")
+        origin = widget.request_origin(request.headers.get("origin"), request.headers.get("referer"))
         ip = auth.client_ip(request)
 
         def handle():

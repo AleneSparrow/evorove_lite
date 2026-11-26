@@ -274,7 +274,8 @@ a.button:not(.secondary):hover{background:#e04417;color:#070604}
 .widget-preview-head{margin:0 0 8px;font-size:12px;font-weight:600}
 .widget-preview-bubble{margin:0;padding:8px;border-radius:8px;background:var(--bg);border-left:3px solid var(--preview-accent,var(--accent));font-size:12px;color:var(--muted)}
 .widget-preview-launcher{position:absolute;right:16px;bottom:16px;min-height:44px;min-width:44px;border-radius:999px;background:var(--preview-accent,var(--accent));color:var(--on-accent);border:0;padding:0 14px;font-size:13px}
-body.widget-host{background:#f6f1e8;color:#1a1714;font-family:Georgia,serif}
+html:has(body.widget-host),body.widget-host{min-height:100vh;background:#f6f1e8;color:#1a1714}
+body.widget-host{font-family:Georgia,serif;margin:0;padding:24px}
 body.widget-host h1{text-transform:none;letter-spacing:0;color:#1a1714}
 body.chat-page{min-height:100vh;display:flex;flex-direction:column;align-items:center}
 body.chat-page main{flex:1;display:flex;flex-direction:column;width:100%;max-width:720px;min-height:0;padding:0 16px 16px}
