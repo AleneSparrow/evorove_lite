@@ -28,6 +28,11 @@ LENGTH = 'Write a message between 1 and 2000 characters.'
 PAUSED = chat.PAUSED
 UNAVAILABLE = 'unavailable'
 EMAIL_RE = re.compile(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}\b', re.I)
+_NAME_SKIP = frozenset({
+    'i', 'im', "i'm", 'am', 'my', 'name', 'is', 'email', 'me', 'this', 'hi', 'hello', 'hey',
+    'please', 'thanks', 'thank', 'you', 'the', 'a', 'an', 'and', 'its', "it's",
+})
+_INTRO_RE = re.compile(r"\b(i'm|i am|my name is)\b", re.I)
 ACCENT_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
 HOST_RE = re.compile(r'^[A-Za-z0-9.-]+(?::\d{1,5})?$')
 
@@ -183,6 +188,31 @@ def _email_in(text):
     return None
 
 
+def _name_tokens(text):
+    cleaned = re.sub(r"[^A-Za-z\s'.-]", ' ', text or '')
+    tokens = []
+    for raw in cleaned.split():
+        word = raw.strip(".'-")
+        if not word or len(word) < 2 or word.lower() in _NAME_SKIP:
+            continue
+        tokens.append(word[:40])
+        if len(tokens) == 4:
+            break
+    return ' '.join(tokens)[:120] if tokens else None
+
+
+def _visitor_name(text, fields=None):
+    """A name the visitor actually gave, not a sentence from the chat."""
+    given = str((fields or {}).get('name') or '').strip()
+    if given and '@' not in given:
+        parsed = _name_tokens(given)
+        if parsed:
+            return parsed
+    if not _email_in(text or '') and not _INTRO_RE.search(text or ''):
+        return None
+    return _name_tokens(EMAIL_RE.sub(' ', text or ''))
+
+
 def _digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -293,6 +323,18 @@ def _attach_email(db, business_id, person, email):
     return dict(row) if row else person
 
 
+def _attach_name(db, business_id, person, name):
+    if not name:
+        return person
+    current = (person.get('name') or '').strip()
+    if current and current != 'Website visitor':
+        return person
+    db.execute('UPDATE people SET name=?,updated_at=? WHERE id=? AND business_id=?',
+               (name[:120], now(), person['id'], business_id))
+    row = db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone()
+    return dict(row) if row else person
+
+
 def _gate(settings, origin, key):
     if not origin:
         return None
@@ -325,13 +367,16 @@ def accept(settings, origin, ip, fields):
     if _rate_hit(settings, ip, key):
         return 429, {'ok': False, 'error': 'wait', 'notice': WAIT}, business
     email = _email_in(str(fields.get('email') or '')) or _email_in(text)
+    name = _visitor_name(text, fields)
     created = False
     person = _person_from_token(settings, business['id'], str(fields.get('visitor') or ''))
     with connect(settings.db_path) as db:
         if person:
             person = _attach_email(db, business['id'], person, email)
+            person = _attach_name(db, business['id'], person, name)
         else:
             person = _create_person(db, business['id'], text, email)
+            person = _attach_name(db, business['id'], person, name)
             created = True
     token = _token(settings, business['id'], person['id'])
     if person['stage'] in {'done', 'lost'}:

@@ -114,6 +114,15 @@ SAFE_FALLBACK = {
 }
 
 CALENDAR_HOLD = 'Let me check my calendar and get back to you with a time.'
+CONTACT_ASK = 'I can book a time once I have your name and email. What name and email should I use?'
+
+
+def guest_email(person):
+    """A real mailbox. Placeholder visitor addresses cannot be booked."""
+    email = ((person or {}).get('email') or '').strip().lower()
+    if not email or '@' not in email or email.endswith('.invalid') or any(ch.isspace() for ch in email):
+        return None
+    return email
 
 ANALYSIS_FIELDS = {'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
                    'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False}
@@ -299,9 +308,36 @@ def _apply_slot_choice(body, count):
     return f'{cleaned}\n\n{line}' if line else cleaned
 
 
+def ask_booking_contact(business, person, inbound, *, llm=None, settings=None, strict=False):
+    """Ask for a name and email. No times and no links until a real mailbox exists."""
+    settings = settings or load()
+    text = ''
+    if llm is not None or available(settings, business['id']):
+        try:
+            answer = (llm or llm_api.ask)(
+                prompt('sales_reply.md'),
+                json.dumps({'APPROVED_MOVE': ASK_DISCOVERY, 'ALLOWED_FACTS': '',
+                            'OBSERVED_PAIN': person.get('pain') or '', 'PROSPECT_NAME': '',
+                            'SELLER': business.get('sender_name') or business.get('name') or '',
+                            'ANALYSIS': 'Ask for the visitor name and email before offering a time. Do not offer times.',
+                            'CUSTOMER_CONTENT': (inbound or '')[:TEXT_LIMIT]}, ensure_ascii=False),
+                schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
+            if isinstance(answer, dict):
+                text = str(answer.get('body') or '')
+        except Exception:
+            if strict:
+                raise
+            text = ''
+    if 'email' not in text.lower() or '/book/' in text or 'http' in text.lower():
+        text = CONTACT_ASK
+    return _sign(business, text)
+
+
 def _with_slots(body, move, business, person, settings, google, now_utc):
     if move != BOOK_MEETING or not settings:
         return body
+    if not guest_email(person):
+        return CONTACT_ASK
     with connect(settings.db_path) as db:
         full = calendar.load_business(db, business['id'])
         try:
@@ -740,8 +776,14 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL",
             (person['id'],))}
         full = calendar.load_business(db, business['id']) or dict(business)
+        fresh = db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone()
+        if fresh:
+            person = dict(fresh)
         choice = calendar.parse_choice(text)
         if choice and calendar.connected(full):
+            if not guest_email(person):
+                return ASK_DISCOVERY, ask_booking_contact(
+                    full, person, text, llm=llm, settings=settings, strict=strict)
             offer = calendar.latest_offer(db, person['id'])
             if offer and 1 <= choice <= len(offer['slots']):
                 try:
@@ -773,6 +815,9 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
     if analysis['hostile']:
         return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
     move = decide(analysis, sent_moves, full)
+    if move == BOOK_MEETING and not guest_email(person):
+        return ASK_DISCOVERY, ask_booking_contact(
+            full, person, text, llm=llm, settings=settings, strict=strict)
     return move, compose_reply(
         full, person, text, analysis, move, llm=llm, settings=settings, google=google,
         now_utc=now_utc, strict=strict)
@@ -791,6 +836,10 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL", (person['id'],))}
         full = calendar.load_business(db, business_id) or dict(business)
         choice = calendar.parse_choice(text)
+        if choice and not guest_email(person):
+            return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+                               dict(ANALYSIS_FIELDS), ASK_DISCOVERY, send, llm, now_utc, google, thread_id,
+                               prepared=ask_booking_contact(full, person, text, llm=llm, settings=settings))
         if choice:
             offer = calendar.latest_offer(db, person['id'])
             if offer and 1 <= choice <= len(offer['slots']):
@@ -824,12 +873,16 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
         stop_contact(settings, business_id, person, 'hostile_reply')
         return True  # the thread is closed; there is nothing left to retry
     move = decide(analysis, sent_moves, full)
+    prepared = None
+    if move == BOOK_MEETING and not guest_email(person):
+        prepared = ask_booking_contact(full, person, text, llm=llm, settings=settings)
+        move = ASK_DISCOVERY
     return _send_reply(settings, full, person, in_reply_to, references, subject, text,
-                       analysis, move, send, llm, now_utc, google, thread_id)
+                       analysis, move, send, llm, now_utc, google, thread_id, prepared=prepared)
 
 
 def _send_reply(settings, business, person, in_reply_to, references, subject, text,
-                analysis, move, send, llm, now_utc, google, thread_id=None):
+                analysis, move, send, llm, now_utc, google, thread_id=None, prepared=None):
     moment = now_utc or datetime.now(timezone.utc)
     allowed, reason = guards.can_send(business['id'], person['email'], moment, settings=settings, kind='reply')
     if not allowed:
@@ -840,15 +893,16 @@ def _send_reply(settings, business, person, in_reply_to, references, subject, te
     reply_subject = (subject or '').strip() or 'Your reply'
     if not reply_subject.casefold().startswith('re:'):
         reply_subject = 'Re: ' + reply_subject
+    if prepared is None:
+        prepared = compose_reply(business, person, text, analysis, move, llm=llm, settings=settings,
+                                 google=google, now_utc=moment)
     if not thread_id:
         with connect(settings.db_path) as db:
             prior = db.execute(
                 'SELECT gmail_thread_id FROM messages WHERE person_id=? AND gmail_thread_id IS NOT NULL '
                 'ORDER BY created_at DESC,id DESC LIMIT 1', (person['id'],)).fetchone()
         thread_id = prior['gmail_thread_id'] if prior else None
-    deliver(settings, business, person, reply_subject[:255],
-            compose_reply(business, person, text, analysis, move, llm=llm, settings=settings,
-                          google=google, now_utc=moment), move, send=send,
+    deliver(settings, business, person, reply_subject[:255], prepared, move, send=send,
             headers={'In-Reply-To': in_reply_to, 'References': references[-900:]}, now_utc=moment,
             thread_id=thread_id)
     return True

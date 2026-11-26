@@ -242,6 +242,9 @@ def latest_offer(db, person_id):
 
 def book(db, biz, person, token, settings=None, client=None, now=None):
     """Re-check free/busy, create the Google event, insert meetings row."""
+    email = ((person or {}).get('email') or '').strip().lower()
+    if not email or '@' not in email or email.endswith('.invalid'):
+        return None
     if not connected(biz):
         raise Disconnected('Calendar disconnected')
     start, end = parse_slot_token(token)

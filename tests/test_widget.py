@@ -322,11 +322,13 @@ def test_widget_offers_the_same_slots_as_a_letter_and_books_one(client, settings
     monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
     monkeypatch.setattr(llm, 'ask', _meeting_ask)
     monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
-    opened = post_chat(client, key, 'We miss calls and want this fixed.')
+    opened = post_chat(client, key, "I'm Jane Rivera, jane@clinic.example")
     assert opened.status_code == 200
     assert opened.json()['booking'] is True
     assert '/book/' not in opened.json()['messages'][-1]['body']
     person = people_for(settings)[0]
+    assert person['email'] == 'jane@clinic.example'
+    assert person['name'] == 'Jane Rivera'
     with connect(settings.db_path) as db:
         biz = calendar.load_business(db, bid)
     open_before = calendar.open_slots(biz, [], now=fixed, count=3)
@@ -354,6 +356,8 @@ def test_widget_offers_the_same_slots_as_a_letter_and_books_one(client, settings
             "SELECT starts_at FROM meetings WHERE business_id=? AND id!='meet-taken'", (bid,)).fetchall()
     assert len(rows) == 1
     assert rows[0][0].startswith(expected[0]['start'].astimezone(timezone.utc).isoformat()[:19])
+    assert google.created[0]['attendees'][0]['email'] == 'jane@clinic.example'
+    assert 'visitor.invalid' not in str(google.created)
 
 
 def test_widget_hides_booking_when_the_calendar_is_not_connected(client, settings, monkeypatch):
@@ -376,4 +380,42 @@ def test_widget_hides_booking_when_the_calendar_is_not_connected(client, setting
     assert 'You are booked' not in chosen.json()['messages'][-1]['body']
     with connect(settings.db_path) as db:
         assert db.execute('SELECT COUNT(*) FROM meetings').fetchone()[0] == 0
+
+
+def test_widget_asks_for_email_before_it_offers_a_time(client, settings, monkeypatch):
+    from app import calendar
+    from test_calendar import FakeGoogle, attach
+    from test_chat import _meeting_ask
+
+    signup(client)
+    key = enable_widget(settings)
+    bid = business(settings)['id']
+    attach(settings, bid)
+    google = FakeGoogle()
+    monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
+    monkeypatch.setattr(llm, 'ask', _meeting_ask)
+    monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    opened = post_chat(client, key, 'Can we schedule a call?')
+    assert '/book/' not in opened.json()['messages'][-1]['body']
+    asked = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
+    body = asked.json()['messages'][-1]['body']
+    assert 'email' in body.lower()
+    assert '/book/' not in body
+    assert 'Calendar disconnected' not in body
+    person = people_for(settings)[0]
+    assert person['email'].endswith('@visitor.invalid')
+    with connect(settings.db_path) as db:
+        stored = dict(db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone())
+        assert calendar.book(db, calendar.load_business(db, bid), stored, 'not-a-slot',
+                             settings=settings, client=google) is None
+        assert db.execute('SELECT COUNT(*) FROM meetings').fetchone()[0] == 0
+    chosen = post_chat(client, key, '1', visitor=opened.json()['visitor'])
+    assert 'You are booked' not in chosen.json()['messages'][-1]['body']
+    assert google.created == []
+    named = post_chat(client, key, "I'm Jane Rivera, jane@clinic.example", visitor=opened.json()['visitor'])
+    person = people_for(settings)[0]
+    assert person['email'] == 'jane@clinic.example'
+    assert person['name'] == 'Jane Rivera'
+    assert '/book/' in named.json()['messages'][-1]['body']
+    assert 'visitor.invalid' not in named.json()['messages'][-1]['body']
 
