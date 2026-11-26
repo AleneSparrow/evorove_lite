@@ -14,6 +14,32 @@ ORIGIN = 'https://shop.example'
 OFFER = 'We recover missed calls for clinics. Fixed project, no invented discounts.'
 
 
+def _with_contacts(ask):
+    """Model stub: structured contacts only when the visitor actually wrote them."""
+
+    def wrapped(system, user, *, purpose, business_id, schema=None, **kwargs):
+        if purpose == 'contact_extract':
+            folded = user.lower()
+            if 'dana cole' in folded:
+                name, email = 'Dana Cole', 'dana@clinic.example'
+            elif 'jane rivera' in folded:
+                name, email = 'Jane Rivera', 'jane@clinic.example'
+            else:
+                name, email = '', ''
+            if 'dana@clinic.example' not in folded and 'jane@clinic.example' not in folded:
+                email = ''
+            return {
+                'name': name,
+                'email': email,
+                'phone': '+1 305 555 0100' if '305 555 0100' in user else '',
+                'preferred_contact': 'WhatsApp' if 'whatsapp' in folded else '',
+                'contact_value': 'WhatsApp +1 305 555 0100' if 'whatsapp +1 305 555 0100' in folded else '',
+            }
+        return ask(system, user, purpose=purpose, business_id=business_id, schema=schema, **kwargs)
+
+    return wrapped
+
+
 def enable_widget(settings, sites='shop.example', enabled=1, notify_owner=0, accent='#ff4d1a'):
     bid = business(settings)['id']
     store(settings, bid, 'sk-ant-test-xxxx')
@@ -164,7 +190,8 @@ def test_new_chat_creates_an_in_progress_card(client, settings, brain):
     person = rows[0]
     assert person['stage'] == 'in_progress'
     assert person['source_url'] == 'website-chat'
-    assert person['email'].endswith('@visitor.invalid')
+    assert '@' not in (person['email'] or '')
+    assert 'visitor.invalid' not in (person['email'] or '')
     inbound, outbound = messages_for(settings, person['id'])
     assert inbound['channel'] == 'chat' and inbound['reply_processed'] == 1
     assert outbound['body'].startswith('Yes. One location')
@@ -175,6 +202,7 @@ def test_new_chat_creates_an_in_progress_card(client, settings, brain):
     card = client.get('/app/people/' + person['id'])
     assert 'Source: Website chat' in card.text
     assert 'Can you start with one location?' in card.text
+    assert 'visitor.invalid' not in card.text
 
 
 def test_email_in_chat_is_saved(client, settings, brain, monkeypatch):
@@ -320,7 +348,7 @@ def test_widget_offers_the_same_slots_as_a_letter_and_books_one(client, settings
     fixed = _freeze_calendar(monkeypatch)
     google = FakeGoogle()
     monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
-    monkeypatch.setattr(llm, 'ask', _meeting_ask)
+    monkeypatch.setattr(llm, 'ask', _with_contacts(_meeting_ask))
     monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
     opened = post_chat(client, key, "I'm Jane Rivera, jane@clinic.example")
     assert opened.status_code == 200
@@ -393,7 +421,7 @@ def test_widget_asks_for_email_before_it_offers_a_time(client, settings, monkeyp
     attach(settings, bid)
     google = FakeGoogle()
     monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
-    monkeypatch.setattr(llm, 'ask', _meeting_ask)
+    monkeypatch.setattr(llm, 'ask', _with_contacts(_meeting_ask))
     monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
     opened = post_chat(client, key, 'Can we schedule a call?')
     assert '/book/' not in opened.json()['messages'][-1]['body']
@@ -403,7 +431,8 @@ def test_widget_asks_for_email_before_it_offers_a_time(client, settings, monkeyp
     assert '/book/' not in body
     assert 'Calendar disconnected' not in body
     person = people_for(settings)[0]
-    assert person['email'].endswith('@visitor.invalid')
+    assert '@' not in (person['email'] or '')
+    assert 'visitor.invalid' not in (person['email'] or '')
     with connect(settings.db_path) as db:
         stored = dict(db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone())
         assert calendar.book(db, calendar.load_business(db, bid), stored, 'not-a-slot',
@@ -418,4 +447,33 @@ def test_widget_asks_for_email_before_it_offers_a_time(client, settings, monkeyp
     assert person['name'] == 'Jane Rivera'
     assert '/book/' in named.json()['messages'][-1]['body']
     assert 'visitor.invalid' not in named.json()['messages'][-1]['body']
+
+
+def test_a_contact_mentioned_mid_chat_lands_on_the_card(client, settings, monkeypatch):
+    signup(client)
+    key = enable_widget(settings)
+    monkeypatch.setattr(llm, 'ask', _with_contacts(lambda *args, **kwargs: {
+        'body': 'Yes. One location, and you can stop when the book is full.'}))
+    monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    opened = post_chat(client, key, 'We miss calls after lunch.')
+    person = people_for(settings)[0]
+    assert person['name'] == 'Website visitor'
+    assert '@' not in person['email']
+    assert not person['phone'] and not person['preferred_contact']
+    post_chat(
+        client, key,
+        "I'm Dana Cole. WhatsApp +1 305 555 0100 is fastest, and dana@clinic.example works too.",
+        visitor=opened.json()['visitor'])
+    person = people_for(settings)[0]
+    assert person['name'] == 'Dana Cole'
+    assert person['email'] == 'dana@clinic.example'
+    assert person['phone'] == '+1 305 555 0100'
+    assert person['preferred_contact'] == 'WhatsApp'
+    assert person['contact_value'] == 'WhatsApp +1 305 555 0100'
+    card = client.get('/app/people/' + person['id'])
+    assert 'Dana Cole' in card.text
+    assert 'dana@clinic.example' in card.text
+    assert 'WhatsApp' in card.text
+    assert '+1 305 555 0100' in card.text
+    assert 'visitor.invalid' not in card.text
 

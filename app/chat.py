@@ -7,7 +7,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import notify, outreach
+from . import notify, outreach, people_card
 from .db import connect, now
 
 TOKEN_SALT = "evorove:chat:v1"
@@ -185,6 +185,7 @@ def accept(settings, token, business, person, fields):
         return 429, _view(settings, token, business, person, WAIT)
     with connect(settings.db_path) as db:
         inbound = _insert(db, person["id"], "in", text, None, processed=1)
+    person = people_card.capture(settings, business, person, text)
     status, move, body = generate(settings, business, person, inbound)
     if status == "pause":
         business, person = _load(settings, business["id"], person["id"])

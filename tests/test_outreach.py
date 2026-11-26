@@ -327,7 +327,7 @@ def test_a_reply_continues_the_same_person_and_is_answered_once(settings):
     assert stored[2]['in_reply_to'] == reply['message_id']
     assert smtp.sent[1]['In-Reply-To'] == reply['message_id']
     assert smtp.sent[1]['Subject'].startswith('Re: ')
-    assert llm.calls == ['sales_analysis', 'sales_reply']
+    assert llm.calls == ['contact_extract', 'sales_analysis', 'sales_reply']
     assert '/c/' not in smtp.bodies[0]
     assert 'Prefer to reply in chat:' not in smtp.bodies[1]
 
@@ -537,7 +537,7 @@ def test_a_question_for_a_human_gets_the_servers_own_wording(settings):
                           fetch=fake_imap([inbound('Send me your signed DPA.')]), llm=llm, now_utc=DAYTIME)
     assert outreach.SAFE_FALLBACK[outreach.HANDOFF] in smtp.bodies[-1]
     assert 'sign your DPA' not in smtp.bodies[-1]
-    assert llm.calls == ['sales_analysis']  # a handoff is never phrased by the model
+    assert llm.calls == ['contact_extract', 'sales_analysis']  # a handoff is never phrased by the model
 
 
 def test_a_reply_is_stored_even_when_a_guard_blocks_the_answer(settings):

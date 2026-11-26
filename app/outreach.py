@@ -24,7 +24,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, calendar, gmail, guards
+from . import billing, calendar, gmail, guards, people_card
 from . import llm as llm_api
 from .db import ROOT, connect, now
 from .keys import available
@@ -609,7 +609,7 @@ def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=No
     send = send or default_send(settings, business)
     sent = 0
     for person in people:
-        if not (person['email'] or '').strip():
+        if not people_card.real_email(person.get('email')):
             continue  # a person with a phone and no email is never contacted
         allowed, reason = guards.can_send(business_id, person['email'], moment, settings=settings)
         if not allowed:
@@ -755,6 +755,7 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
         return stop_contact(settings, business_id, person, 'reply_opt_out')
     if person['stage'] in {'done', 'lost'}:
         return True  # shown on the card, not answered
+    person = people_card.capture(settings, business, person, text, llm=llm)
     references = ' '.join(part for part in (message['references'], message['message_id']) if part)
     attempt_reply(settings, business, person, in_reply_to=message['message_id'], references=references,
                  subject=message['subject'], text=text, send=send, llm=llm, now_utc=now_utc,

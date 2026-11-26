@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import HTTPException
 from itsdangerous import URLSafeSerializer, BadSignature
 
-from . import search
+from . import people_card, search
 from .db import connect, now
 from .settings import encrypt_password
 
@@ -34,7 +34,8 @@ def columns(settings, business_id):
                 'ORDER BY starts_at DESC, created_at DESC, id DESC', (business_id,)):
             booked.setdefault(item['person_id'], _public_meeting(item, tz_name))
     return [{'stage': stage, 'title': title, 'people': [
-        {**dict(row), 'meeting': booked.get(row['id'])} for row in rows if row['stage'] == stage
+        {**dict(row), 'email': people_card.shown_email(row['email']), 'meeting': booked.get(row['id'])}
+        for row in rows if row['stage'] == stage
     ]} for stage, title in STAGES]
 
 
@@ -94,8 +95,7 @@ def person(settings, business_id, person_id):
     result['meeting'] = meeting
     result['website_chat'] = result['source_url'] == 'website-chat'
     result['owner_supplied'] = result['source_url'] == 'owner'
-    if (result.get('email') or '').endswith('.invalid'):
-        result['email'] = ''
+    result['email'] = people_card.shown_email(result.get('email'))
     for key in ('source_url', 'website'):
         if urlparse(result.get(key) or '').scheme not in {'http', 'https'}:
             result[key] = None

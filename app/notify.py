@@ -159,8 +159,8 @@ def new_chat(settings, business, person, *, send=None):
                          (business['id'],)).fetchone()
     if not row:
         return False
-    email = (person.get('email') or '')
-    visitor = email if email and not email.endswith('.invalid') else 'A website visitor'
+    from .people_card import shown_email
+    visitor = shown_email(person.get('email')) or 'A website visitor'
     url = settings.base_url.rstrip('/') + '/app?person=' + person['id']
     body = visitor + ' started a chat on your website.\nOpen the card: ' + url + '\n'
     return (send or system_email)(settings, row[0], 'New chat on your website', body)

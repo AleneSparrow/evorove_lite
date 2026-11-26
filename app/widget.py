@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import billing, calendar, chat, notify, outreach
+from . import billing, calendar, chat, notify, outreach, people_card
 from .db import connect, now
 
 SALT = 'evorove:widget:v1'
@@ -27,12 +27,6 @@ WAIT = 'Please wait a moment before sending another message.'
 LENGTH = 'Write a message between 1 and 2000 characters.'
 PAUSED = chat.PAUSED
 UNAVAILABLE = 'unavailable'
-EMAIL_RE = re.compile(r'\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}\b', re.I)
-_NAME_SKIP = frozenset({
-    'i', 'im', "i'm", 'am', 'my', 'name', 'is', 'email', 'me', 'this', 'hi', 'hello', 'hey',
-    'please', 'thanks', 'thank', 'you', 'the', 'a', 'an', 'and', 'its', "it's",
-})
-_INTRO_RE = re.compile(r"\b(i'm|i am|my name is)\b", re.I)
 ACCENT_RE = re.compile(r'^#[0-9A-Fa-f]{6}$')
 HOST_RE = re.compile(r'^[A-Za-z0-9.-]+(?::\d{1,5})?$')
 
@@ -179,38 +173,16 @@ def _person_from_token(settings, business_id, token):
     return dict(row) if row else None
 
 
-def _email_in(text):
-    for match in EMAIL_RE.findall(text or ''):
-        value = match.lower()
-        if value.endswith('.invalid') or len(value) > 254:
-            continue
-        return value
-    return None
-
-
-def _name_tokens(text):
-    cleaned = re.sub(r"[^A-Za-z\s'.-]", ' ', text or '')
-    tokens = []
-    for raw in cleaned.split():
-        word = raw.strip(".'-")
-        if not word or len(word) < 2 or word.lower() in _NAME_SKIP:
-            continue
-        tokens.append(word[:40])
-        if len(tokens) == 4:
-            break
-    return ' '.join(tokens)[:120] if tokens else None
-
-
-def _visitor_name(text, fields=None):
-    """A name the visitor actually gave, not a sentence from the chat."""
-    given = str((fields or {}).get('name') or '').strip()
-    if given and '@' not in given:
-        parsed = _name_tokens(given)
-        if parsed:
-            return parsed
-    if not _email_in(text or '') and not _INTRO_RE.search(text or ''):
-        return None
-    return _name_tokens(EMAIL_RE.sub(' ', text or ''))
+def _stated_contact(text, fields):
+    """The message, plus a name or email the visitor put in the request."""
+    extra = []
+    for key in ('name', 'email'):
+        value = str((fields or {}).get(key) or '').strip()
+        if value:
+            extra.append(value)
+    if not extra:
+        return text
+    return text + '\n' + '\n'.join(extra)
 
 
 def _digest(value):
@@ -294,45 +266,16 @@ def _insert(db, person_id, direction, body, move):
             'move': move, 'created_at': stamp, 'channel': 'chat', 'reply_processed': 1}
 
 
-def _create_person(db, business_id, text, email):
+def _create_person(db, business_id, text):
     person_id = str(uuid4())
     stamp = now()
-    address = email or ('chat-' + person_id + '@visitor.invalid')
     pain = ' '.join(text.split())[:500] or 'Website chat visitor'
     db.execute(
         'INSERT INTO people(id,business_id,name,email,pain,evidence_quote,source_url,stage,created_at,updated_at) '
         "VALUES (?,?,?,?,?,?,'website-chat','in_progress',?,?)",
-        (person_id, business_id, 'Website visitor', address, pain, pain, stamp, stamp))
+        (person_id, business_id, 'Website visitor', people_card.placeholder_email(person_id),
+         pain, pain, stamp, stamp))
     return dict(db.execute('SELECT * FROM people WHERE id=?', (person_id,)).fetchone())
-
-
-def _attach_email(db, business_id, person, email):
-    if not email or email.endswith('.invalid'):
-        return person
-    current = (person.get('email') or '')
-    if current.lower() == email:
-        return person
-    if not current.endswith('.invalid'):
-        return person
-    try:
-        db.execute('UPDATE people SET email=?,updated_at=? WHERE id=? AND business_id=?',
-                   (email, now(), person['id'], business_id))
-    except sqlite3.IntegrityError:
-        return person
-    row = db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone()
-    return dict(row) if row else person
-
-
-def _attach_name(db, business_id, person, name):
-    if not name:
-        return person
-    current = (person.get('name') or '').strip()
-    if current and current != 'Website visitor':
-        return person
-    db.execute('UPDATE people SET name=?,updated_at=? WHERE id=? AND business_id=?',
-               (name[:120], now(), person['id'], business_id))
-    row = db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone()
-    return dict(row) if row else person
 
 
 def _gate(settings, origin, key):
@@ -366,18 +309,13 @@ def accept(settings, origin, ip, fields):
         return 400, {'ok': False, 'error': 'length', 'notice': LENGTH}, business
     if _rate_hit(settings, ip, key):
         return 429, {'ok': False, 'error': 'wait', 'notice': WAIT}, business
-    email = _email_in(str(fields.get('email') or '')) or _email_in(text)
-    name = _visitor_name(text, fields)
     created = False
     person = _person_from_token(settings, business['id'], str(fields.get('visitor') or ''))
     with connect(settings.db_path) as db:
-        if person:
-            person = _attach_email(db, business['id'], person, email)
-            person = _attach_name(db, business['id'], person, name)
-        else:
-            person = _create_person(db, business['id'], text, email)
-            person = _attach_name(db, business['id'], person, name)
+        if not person:
+            person = _create_person(db, business['id'], text)
             created = True
+    person = people_card.capture(settings, business, person, _stated_contact(text, fields))
     token = _token(settings, business['id'], person['id'])
     if person['stage'] in {'done', 'lost'}:
         return 200, _payload(settings, business, person, token, closed=True), business
