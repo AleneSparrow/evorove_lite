@@ -272,8 +272,8 @@ def test_paused_business_does_not_call_the_brain(client, settings, monkeypatch):
     assert rows[0]["reply_processed"] == 1
 
 
-def test_no_key_matches_pause(client, settings, monkeypatch):
-    _, _, token = open_chat(settings, client)
+def test_no_key_leaves_inbound_for_when_a_key_arrives(client, settings, monkeypatch):
+    business, _, token = open_chat(settings, client)
     monkeypatch.setattr(chat, "ai_ready", lambda *args, **kwargs: False)
     monkeypatch.setattr(chat, "reply_fn", lambda *args: (_ for _ in ()).throw(AssertionError("brain")))
     page = client.get("/c/" + token)
@@ -283,10 +283,10 @@ def test_no_key_matches_pause(client, settings, monkeypatch):
     response = client.post("/c/" + token + "/messages", data={"sig": sig, "text": "Are you there?"})
     assert response.status_code == 200
     rows = messages(settings)
-    assert len(rows) == 1 and rows[0]["direction"] == "in" and rows[0]["reply_processed"] == 1
+    assert len(rows) == 1 and rows[0]["direction"] == "in" and rows[0]["reply_processed"] == 0
     with connect(settings.db_path) as db:
-        pending = outreach.pending_replies(db, business_row(settings)["id"])
-    assert pending == []
+        pending = outreach.pending_replies(db, business["id"])
+    assert [row["id"] for row in pending] == [rows[0]["id"]]
 
 
 def test_rate_limit_returns_429_without_the_brain(client, settings, monkeypatch):

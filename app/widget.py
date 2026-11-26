@@ -33,6 +33,7 @@ HOST_RE = re.compile(r'^[A-Za-z0-9.-]+(?::\d{1,5})?$')
 
 
 def ai_ready(settings, business_id):
+    # TODO(byok): keep delegating; the stub lives in chat.ai_ready until keys.py lands.
     return chat.ai_ready(settings, business_id)
 
 
@@ -101,6 +102,16 @@ def sites_text(text):
 def accent_value(value):
     text = (value or '').strip()
     return text.lower() if ACCENT_RE.match(text) else DEFAULT_ACCENT
+
+
+def request_origin(origin, referer=''):
+    """Same-origin XHR may omit Origin; fall back to Referer so the demo page works."""
+    if origin and origin != 'null':
+        return origin.rstrip('/')
+    parsed = urlparse(referer or '')
+    if parsed.scheme in {'http', 'https'} and parsed.netloc:
+        return parsed.scheme + '://' + parsed.netloc
+    return ''
 
 
 def origin_host(origin):
@@ -341,10 +352,11 @@ def accept(settings, origin, ip, fields):
     status, move, body = chat.generate(settings, business, person, inbound, reply=reply_fn)
     if status == 'pause':
         return 200, _payload(settings, business, person, token, PAUSED), business
-    if status == 'fail':
+    if status in {'fail', 'unready'}:
         with connect(settings.db_path) as db:
             db.execute('UPDATE messages SET reply_processed=0 WHERE id=?', (inbound['id'],))
-        notify.chat_reply_failed(settings, business, person)
+        if status == 'fail':
+            notify.chat_reply_failed(settings, business, person)
         return 200, _payload(settings, business, person, token, PAUSED), business
     label = str(move or '').strip()[:64] or None
     payment_url = None

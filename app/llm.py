@@ -181,6 +181,7 @@ def _matches(schema, value):
 
 
 def ask(system: str, user: str, *, schema: dict | None = None, web_search: bool = False, max_uses: int = 5, purpose: str) -> dict:
+    # TODO(byok): add required business_id: str and resolve the key with keys.resolve(settings, business_id).
     import anthropic
     settings = load()
     api_key = settings.get("ANTHROPIC_API_KEY")

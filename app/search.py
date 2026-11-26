@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .db import connect, current_run_id, now
-from .llm import BudgetExhausted, LLMRejected, ask, source_text
+from .llm import BudgetExhausted, LLMRejected, ask, source_text  # TODO(byok): every ask() needs business_id=; gate with keys.available first.
 from .settings import load
 
 log = logging.getLogger(__name__)

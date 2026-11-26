@@ -24,7 +24,7 @@ LENGTH = "Write a message between 1 and 2000 characters."
 
 
 def ai_ready(settings, business_id):
-    """BYOK: do not call the model when this business has no usable key."""
+    """TODO(byok): drop the ImportError stub; keys.available is the only gate."""
     try:
         from . import keys
     except ImportError:
@@ -38,9 +38,11 @@ def reply_fn(business, person, message_row, settings=None):
 
 
 def generate(settings, business, person, inbound, reply=None):
-    """Returns ('ok', move, body), ('pause', None, None) or ('fail', None, None)."""
-    if int(business.get("outreach_paused") or 0) == 1 or not ai_ready(settings, business["id"]):
+    """Returns ('ok', move, body), ('pause', None, None), ('unready', None, None) or ('fail', None, None)."""
+    if int(business.get("outreach_paused") or 0) == 1:
         return "pause", None, None
+    if not ai_ready(settings, business["id"]):
+        return "unready", None, None
     fn = reply or reply_fn
     try:
         try:
@@ -198,10 +200,11 @@ def accept(settings, token, business, person, fields):
     if status == "pause":
         business, person = _load(settings, business["id"], person["id"])
         return 200, _view(settings, token, business, person, PAUSED)
-    if status == "fail":
+    if status in {"fail", "unready"}:
         with connect(settings.db_path) as db:
             db.execute("UPDATE messages SET reply_processed=0 WHERE id=?", (inbound["id"],))
-        notify.chat_reply_failed(settings, business, person)
+        if status == "fail":
+            notify.chat_reply_failed(settings, business, person)
         business, person = _load(settings, business["id"], person["id"])
         return 200, _view(settings, token, business, person, PAUSED)
     label = str(move or "").strip()[:64] or None
