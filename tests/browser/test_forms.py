@@ -76,7 +76,7 @@ def test_starter_import_csv_and_add_one_in_chromium(page, live_app):
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='starter',subscription_status='active'")
     page.reload()
-    expect(page.get_by_text('Lead search is included in Pro', exact=False)).to_be_visible()
+    expect(page.get_by_text('Lead search is in Pro', exact=False)).to_be_visible()
     expect(page.get_by_role('button', name='Find people', exact=True)).to_have_count(0)
     page.get_by_role('link', name='Add contacts', exact=True).click()
     page.get_by_label('CSV file', exact=True).set_input_files({
