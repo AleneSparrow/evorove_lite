@@ -15,7 +15,7 @@ def activate(settings, plan='starter', status='active'):
 
 
 @pytest.mark.parametrize('plan,status,allowed', [('starter','active',False), ('pro','active',True),
-    ('pro','incomplete',False), ('pro','cancelled',False), ('pro','on_trial',False), (None,'active',False)])
+    ('pro','incomplete',False), ('pro','cancelled',False), ('pro','on_trial',True), (None,'active',False)])
 def test_search_is_active_pro_only(client, settings, monkeypatch, plan, status, allowed):
     signup(client)
     activate(settings, plan, status)
@@ -27,8 +27,10 @@ def test_search_is_active_pro_only(client, settings, monkeypatch, plan, status, 
         assert 'href="/app/billing"' in page.text
     for url in ('/app/search-preview', '/app/search-preview/status'):
         assert client.get(url).status_code == (200 if allowed else 403)
-    for url in ('/app/find-people', '/app/search-preview'):
-        assert form(client, '/app', url).status_code == (303 if allowed else 403)
+    assert form(client, '/app', '/app/find-people').status_code == (303 if allowed else 403)
+    # Trial allows one search run; find-people already consumed it via the scheduler.
+    if not (allowed and status == 'on_trial'):
+        assert form(client, '/app', '/app/search-preview').status_code == (303 if allowed else 403)
     async def finish():
         await asyncio.gather(*list(client.app.state.scheduler.tasks), *list(client.app.state.search_preview_tasks))
     client.portal.call(finish)
@@ -145,7 +147,7 @@ def test_portal_is_owner_scoped_and_validates_provider_url(client, settings, mon
     assert urls == ['https://api.lemonsqueezy.com/v1/subscriptions/subscription-one']
 
 
-def test_checkout_skips_trial(client, settings, monkeypatch):
+def test_checkout_offers_trial_for_a_new_customer(client, settings, monkeypatch):
     signup(client)
     import httpx
     payloads = []
@@ -154,7 +156,7 @@ def test_checkout_skips_trial(client, settings, monkeypatch):
         return httpx.Response(201,json={'data':{'attributes':{'url':'https://store.lemonsqueezy.com/checkout/test'}}},request=httpx.Request('POST',url))
     monkeypatch.setattr(billing.httpx,'post',post)
     assert form(client,'/app','/billing/checkout/starter').status_code == 303
-    assert payloads[0]['data']['attributes']['checkout_options']['skip_trial'] is True
+    assert payloads[0]['data']['attributes']['checkout_options']['skip_trial'] is False
 
 
 def test_public_pricing_and_copy(client):
@@ -163,7 +165,8 @@ def test_public_pricing_and_copy(client):
         assert '$199' in text and '$499' in text and 'cancel anytime' in text
         for obsolete in ('seven-day','7-day','booked hour','calendar','booking','trained on sales books','already trained','upload photos'):
             assert obsolete not in text
-    assert 'trial' not in client.get('/terms').text.lower()
+    assert '3-day free trial' in client.get('/terms').text.lower()
+    assert 'there is no free period' not in client.get('/terms').text.lower()
 
 
 def test_imported_starter_contact_follows_existing_first_letter_pipeline(client, settings):

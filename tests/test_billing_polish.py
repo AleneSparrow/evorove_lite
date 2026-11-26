@@ -15,7 +15,7 @@ from test_pricing import activate
 @pytest.mark.parametrize('status,ends,access', [
     ('cancelled', '2099-01-01T00:00:00+00:00', True),
     ('cancelled', '2020-01-01T00:00:00+00:00', False),
-    ('cancelled', None, False), ('on_trial', None, False), ('active', None, True),
+    ('cancelled', None, False), ('on_trial', None, True), ('active', None, True),
 ])
 def test_board_subscription_actions(client, settings, status, ends, access):
     signup(client)
@@ -28,7 +28,7 @@ def test_board_subscription_actions(client, settings, status, ends, access):
     assert ('<form method="post" action="/billing/portal"' in html) == (access and status == 'cancelled')
 
 
-@pytest.mark.parametrize('plan,status', [('starter', 'active'), ('pro', 'expired'), ('pro', 'on_trial')])
+@pytest.mark.parametrize('plan,status', [('starter', 'active'), ('pro', 'expired')])
 def test_execute_search_checks_access_itself(client, settings, monkeypatch, plan, status):
     signup(client)
     with connect(settings.db_path) as db:
@@ -70,8 +70,7 @@ def test_scheduled_search_only_success_in_owner_day(client, settings, monkeypatc
 
 def test_readme_access_contract():
     text = Path('README.md').read_text()
-    assert 'active/on_trial' not in text
-    assert 'billing.entitled' in text and 'subscription_ends_at в будущем' in text
+    assert 'billing.entitled' in text and 'on_trial' in text and 'subscription_ends_at в будущем' in text
 
 
 def test_direct_dependencies_pinned_and_lexbor_works():

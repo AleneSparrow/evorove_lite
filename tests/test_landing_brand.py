@@ -27,18 +27,23 @@ def test_landing_brand_and_steps(client):
     assert 'prefers-reduced-motion' in css
 
 
-def test_public_templates_without_trials_or_lead_counts(client):
+def test_public_copy_has_three_day_trial_and_no_lead_counts(client):
+    landing, faq, terms = client.get('/').text, client.get('/faq').text, client.get('/terms').text
+    assert '3-day free trial' in landing.lower()
+    assert '3-day free trial' in faq.lower()
+    assert '3-day free trial' in terms.lower()
+    assert '7-day' not in landing.lower() and 'seven-day' not in landing.lower()
     for route in ('/', '/faq', '/terms', '/signup', '/login'):
         html = client.get(route).text
-        assert 'trial' not in html.lower()
         assert 'FIRST EMAIL.<br>REAL REPLIES.<br>PAID.' not in html
         assert not re.search(r'\b\d+\s+(?:verified\s+)?new\s+(?:leads|people)', html, re.I)
         assert 'Find · close · next' in html
-    assert 'Search results vary. The Service does not promise any number of leads, replies, meetings or sales.' in client.get('/terms').text
+    assert 'Search results vary. The Service does not promise any number of leads, replies, meetings or sales.' in terms
+    allowed = {'board.html', 'pricing_cards.html', 'landing.html', 'terms.html', 'faq.html', 'faq_items.html',
+               'search_preview.html', 'settings.html'}
     for template in Path('app/templates').glob('*.html'):
-        if template.name in {'search_preview.html', 'settings.html'}:
+        if template.name in allowed:
             continue
-        # Subscription status identifiers are internal logic, not public trial copy.
         text = re.sub(r'{%.*?%}|{{.*?}}', '', template.read_text(), flags=re.S)
         assert 'trial' not in text.lower(), template
         assert not re.search(r'\b\d+\s+(?:verified\s+)?new\s+(?:leads|people)', text, re.I), template

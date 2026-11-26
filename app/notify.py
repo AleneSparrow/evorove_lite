@@ -1,7 +1,15 @@
 """Owner notifications; errors never include provider URLs or exception text."""
+import os
+import smtplib
+import ssl
 from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from pathlib import Path
+from urllib.parse import urlparse
+from uuid import uuid4
 
 import httpx
+from fastapi import HTTPException
 
 from .db import connect, now
 
@@ -54,3 +62,53 @@ def daily_summary(settings, current=None):
             chunk = ''
         chunk += part + '\n'
     return telegram(settings, chunk) and delivered
+
+def system_email(settings, recipient, subject, body):
+    host = settings.get('SYSTEM_SMTP_HOST')
+    message = EmailMessage()
+    message['From'] = settings.get('SYSTEM_SMTP_FROM', 'dev@localhost')
+    message['To'] = recipient
+    message['Subject'] = subject
+    message.set_content(body)
+    if not host:
+        if urlparse(settings.base_url).hostname not in {'localhost', '127.0.0.1'}:
+            raise RuntimeError('System SMTP is not configured')
+        mailbox = Path('.local/mailbox')
+        mailbox.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = mailbox / (str(uuid4()) + '.eml')
+        with open(path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+            file.write(message.as_string())
+        return True
+    with smtplib.SMTP(host, int(settings.get('SYSTEM_SMTP_PORT', '587')), timeout=15) as smtp:
+        smtp.starttls(context=ssl.create_default_context())
+        if settings.get('SYSTEM_SMTP_USER'):
+            smtp.login(settings.get('SYSTEM_SMTP_USER'), settings.get('SYSTEM_SMTP_PASSWORD'))
+        smtp.send_message(message)
+    return True
+
+
+def trial_ending(settings, business, current=None):
+    from . import billing
+    if not billing.trial_notice_due(business, current):
+        return False
+    detail = business.get('trial_ends_at') or ''
+    with connect(settings.db_path) as db:
+        if db.execute("SELECT 1 FROM log WHERE business_id=? AND event='trial_ending_notice' AND detail=?",
+                      (business['id'], detail)).fetchone():
+            return True
+        owner = db.execute("SELECT * FROM users WHERE business_id=? AND role='owner'", (business['id'],)).fetchone()
+    if not owner:
+        return False
+    try:
+        url = billing.portal(settings, dict(owner))
+    except HTTPException:
+        url = settings.base_url + '/app/billing'
+    system_email(settings, owner['email'], 'Your trial ends tomorrow',
+                 'Your trial ends tomorrow.\n\nManage your subscription:\n' + url + '\n')
+    with connect(settings.db_path) as db:
+        if db.execute("SELECT 1 FROM log WHERE business_id=? AND event='trial_ending_notice' AND detail=?",
+                      (business['id'], detail)).fetchone():
+            return True
+        db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'trial_ending_notice',?,?)",
+                   (business['id'], detail, now()))
+    return True
