@@ -34,7 +34,7 @@ SMOKE_REQUESTS = (
     ('/billing/webhook', 'POST', (400, 401)), ('/static/style.css', 'GET', (200,)),
     ('/static/htmx.min.js', 'GET', (200,)),
 )
-TABLES = ('businesses', 'users', 'people', 'messages', 'payments', 'runs', 'billing_events')
+TABLES = ('businesses', 'users', 'people', 'messages', 'payments', 'runs', 'billing_events', 'auth_identities')
 
 
 def env_values(text):
