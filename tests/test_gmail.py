@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, urlparse
 from app import gmail, guards, outreach, scheduler
 from app.db import connect, now
 from app.settings import decrypt_password, encrypt_password
-from test_core import client, form, signup  # noqa: F401
+from test_core import client, form, signup, enable_ai  # noqa: F401
 from test_guards import DAYTIME, make_business, make_person, settings  # noqa: F401
 from test_outreach import FakeSmtp, stub_llm, messages, people, log_events
 
@@ -279,6 +279,7 @@ def test_testing_refresh_token_expiry_reconnects_without_failing_scheduler(clien
             "gmail_refresh_token_enc=?,gmail_history_id=?,outreach_paused=0,"
             "smtp_host=NULL,smtp_user=NULL,smtp_password_enc=NULL",
             ('sales@gmail.com', encrypt_password(settings, 'refresh-token'), '100'))
+    enable_ai(settings, bid)
     make_person(settings, business_id=bid)
     real_send, real_poll = outreach.send_first_letters, outreach.poll_replies
     monkeypatch.setattr(

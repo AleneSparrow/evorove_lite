@@ -7,7 +7,7 @@ import pytest
 
 from app import billing, notify, outreach, scheduler
 from app.db import connect, migrate, now
-from test_core import business, client, deliver, event, form, settings, signup
+from test_core import business, client, deliver, enable_ai, event, form, settings, signup
 from test_guards import DAYTIME, add_out_messages, make_business, make_person
 
 
@@ -105,6 +105,7 @@ def test_trial_send_and_search_limits(client, settings, monkeypatch):
     assert 'Trial limit reached. Your plan starts on 2099-01-10.' in html
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET brief='US founders with visible pain' WHERE id=?", (bid,))
+    enable_ai(settings, bid)
     jobs = scheduler.Scheduler(settings)
     first = jobs.claim(bid, 'search')
     monkeypatch.setattr(scheduler.search, 'run_search', lambda *a, **kw: [])
