@@ -107,6 +107,18 @@ def test_open_slots_respect_hours_buffer_and_timezone(cal_settings):
     assert all(slot['start'].astimezone(NY) != padded for slot in slots)
 
 
+def test_open_slots_use_meeting_length_from_settings(cal_settings):
+    make_business(cal_settings)
+    now = datetime(2026, 11, 23, 8, 0, tzinfo=NY)
+    half = attach(cal_settings, calendar_duration_min=30, calendar_buffer_min=0)
+    slots = calendar.open_slots(half, (), now=now, count=3, buyer_tz='America/New_York')
+    assert slots
+    assert all(slot['end'] - slot['start'] == timedelta(minutes=30) for slot in slots)
+    hour = attach(cal_settings, calendar_duration_min=60, calendar_buffer_min=0)
+    long = calendar.open_slots(hour, (), now=now, count=1, buyer_tz='America/New_York')
+    assert long and long[0]['end'] - long[0]['start'] == timedelta(minutes=60)
+
+
 def test_open_slots_follow_dst(cal_settings):
     make_business(cal_settings)
     biz = attach(cal_settings, calendar_buffer_min=0, calendar_duration_min=60)
