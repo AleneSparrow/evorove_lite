@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, contacts, outreach, search, social
+from . import auth, billing, board, contacts, gmail, outreach, search, social
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -484,6 +484,46 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(auth.unlink_identity, s, user['id'], provider)
         return RedirectResponse('/app/settings?signin=removed', status_code=303)
+
+    @app.post('/app/settings/gmail/connect')
+    async def gmail_connect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        url, state, verifier = gmail.connect_url(s, user['id'], user['business_id'])
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(gmail.STATE_COOKIE, state, max_age=600, httponly=True, secure=True, samesite='lax')
+        response.set_cookie(gmail.PKCE_COOKIE, verifier, max_age=600, httponly=True, secure=True, samesite='lax')
+        return response
+
+    @app.get('/app/settings/gmail/callback')
+    def gmail_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?gmail=error', status_code=303)
+        try:
+            gmail.finish_connect(
+                s, user, request.query_params.get('code', ''),
+                request.query_params.get('state', ''),
+                request.cookies.get(gmail.STATE_COOKIE, ''),
+                request.cookies.get(gmail.PKCE_COOKIE, ''))
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+            return RedirectResponse('/app/settings?gmail=error', status_code=303)
+        response = RedirectResponse('/app/settings?gmail=connected', status_code=303)
+        response.delete_cookie(gmail.STATE_COOKIE)
+        response.delete_cookie(gmail.PKCE_COOKIE)
+        return response
+
+    @app.post('/app/settings/gmail/disconnect')
+    async def gmail_disconnect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(gmail.disconnect, s, user['business_id'])
+        return RedirectResponse('/app/settings?gmail=disconnected', status_code=303)
 
     @app.get('/faq')
     @app.get('/terms')

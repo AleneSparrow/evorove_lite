@@ -225,7 +225,8 @@ free -h
   `BILLING_TEST_MODE_ALLOWED_EMAILS`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`,
   `SYSTEM_SMTP_USER`, `SYSTEM_SMTP_PASSWORD`, `SYSTEM_SMTP_FROM`,
   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CLIENT_ZERO_BUSINESS_ID`,
-  `TIMEZONE_OWNER`, `MARKET_SIGNALS`; необязательные
+  `TIMEZONE_OWNER`, `MARKET_SIGNALS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`
+  (кнопка Connect Gmail; можно не задавать, пока кнопка не нужна); необязательные
   `LEGACY_ACCOUNT_SECURITY_ENCRYPTION_KEY` и `EXTRA_ALLOWED_ORIGINS` нужны
   только на переезде (`docs/CUTOVER_RU.md`) — полный и актуальный список
   всегда в `.env.example`; что каждая означает — в `docs/CONTRACT.md`.

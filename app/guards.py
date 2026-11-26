@@ -99,7 +99,8 @@ def can_send(business_id, email, now_utc, *, settings=None, kind='greet'):
             return False, 'unknown_business'
         if business['outreach_paused']:
             return False, 'outreach_paused'
-        if not (business['smtp_host'] and business['smtp_user'] and business['smtp_password_enc']):
+        from . import gmail
+        if not gmail.mailbox_ready(business):
             return False, 'mailbox_not_configured'
         if len((business['postal_address'] or '').strip()) < 10:
             return False, 'postal_address_required'

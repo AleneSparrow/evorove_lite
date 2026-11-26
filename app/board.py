@@ -19,8 +19,8 @@ def business(settings, business_id):
         row = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
     if not row:
         raise HTTPException(404, 'Business not found')
-    # Passwords are never returned to the presentation layer.
-    return {key: value for key, value in dict(row).items() if not key.endswith('_password_enc')}
+    # Encrypted secrets are never returned to the presentation layer.
+    return {key: value for key, value in dict(row).items() if not key.endswith('_enc')}
 
 
 def columns(settings, business_id):

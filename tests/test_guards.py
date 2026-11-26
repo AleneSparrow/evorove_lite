@@ -90,6 +90,17 @@ def test_happy_path_allows_sending(settings):
     assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (True, '')
 
 
+def test_gmail_mailbox_counts_as_configured(settings):
+    make_business(settings, smtp_host=None, smtp_user=None, smtp_password_enc=None,
+                  gmail_address='sales@gmail.com', gmail_status='connected',
+                  gmail_refresh_token_enc=encrypt_password(settings, 'refresh-token'))
+    make_person(settings)
+    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (True, '')
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET gmail_status='reconnect_needed'")
+    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (False, 'mailbox_not_configured')
+
+
 @pytest.mark.parametrize('override,reason', [
     ({'outreach_paused': 1}, 'outreach_paused'),
     ({'smtp_host': None}, 'mailbox_not_configured'),

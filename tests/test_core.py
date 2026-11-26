@@ -77,6 +77,7 @@ def test_migrations_and_health(client, settings):
         assert '009_trial.sql' in applied
         assert '010_client_metrics.sql' in applied
         assert '012_meeting_slot.sql' in applied
+        assert '013_gmail_connect.sql' in applied
 
 
 def test_health_reports_last_success_and_search_freshness(client, settings):
