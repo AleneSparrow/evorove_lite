@@ -328,6 +328,8 @@ def test_a_reply_continues_the_same_person_and_is_answered_once(settings):
     assert smtp.sent[1]['In-Reply-To'] == reply['message_id']
     assert smtp.sent[1]['Subject'].startswith('Re: ')
     assert llm.calls == ['sales_analysis', 'sales_reply']
+    assert '/c/' not in smtp.bodies[0]
+    assert 'Prefer to reply in chat: https://testserver/c/' in smtp.bodies[1]
 
     # The same IMAP message arriving twice is stored and answered once.
     assert outreach.poll_replies('biz-1', settings=settings, send=smtp,

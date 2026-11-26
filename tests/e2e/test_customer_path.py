@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import billing, outreach
+from app import billing, llm, outreach
 from app.db import connect, now
 from app.main import create_app
 from app.settings import Settings
@@ -148,7 +148,7 @@ def test_customer_path(monkeypatch, tmp_path):
                         'objection': '', 'objection_cause': '', 'ready': True,
                         'hostile': False, 'requires_human': False}
             return {'body': 'That makes sense. I can help with the next step.'}
-        monkeypatch.setattr(outreach, 'ask', fake_llm)
+        monkeypatch.setattr(llm, 'ask', fake_llm)
 
         assert outreach.send_first_letters(bid) == 2
         assert len(sent) == 2

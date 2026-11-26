@@ -14,6 +14,7 @@ Logic ported from evorove, architecture left behind:
 No SMS, ever: a person reachable only by phone is never contacted (TCPA).
 """
 import imaplib
+import inspect
 import json
 import re
 import smtplib
@@ -26,6 +27,7 @@ from uuid import uuid4
 
 from . import billing, guards
 from .db import ROOT, connect, now
+from . import llm
 from .llm import ask
 from .settings import decrypt_password, load
 
@@ -232,24 +234,38 @@ def validate(text, move, allowed_facts):
     return not problems, problems
 
 
-def compose_reply(business, person, inbound, analysis, move, *, llm=None):
+def call_llm(fn, system, user, *, business_id, **kwargs):
+    """Pass business_id into llm.ask when the function accepts it (BYOK)."""
+    fn = fn or llm.ask
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if 'business_id' in params or any(item.kind is inspect.Parameter.VAR_KEYWORD for item in params.values()):
+        kwargs['business_id'] = business_id
+    return fn(system, user, **kwargs)
+
+
+def compose_reply(business, person, inbound, analysis, move, *, llm=None, strict=False):
     """Phrase the decided move, validate it, fall back when it does not pass."""
     if move in VERBATIM_MOVES:
         return SAFE_FALLBACK[move] + '\n\n' + (business['sender_name'] or business['name'] or '').strip()
     facts = business['offer_text'] or '' if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER} else ''
     text = ''
     try:
-        answer = (llm or ask)(
-            prompt('sales_reply.md'),
+        answer = call_llm(
+            llm, prompt('sales_reply.md'),
             json.dumps({'APPROVED_MOVE': move, 'ALLOWED_FACTS': facts,
                         'OBSERVED_PAIN': person['pain'], 'PROSPECT_NAME': usable_person_name(person['name']) or '',
                         'SELLER': business['sender_name'] or business['name'],
                         'ANALYSIS': analysis, 'CUSTOMER_CONTENT': inbound[:TEXT_LIMIT]},
                        ensure_ascii=False),
-            schema=REPLY_SCHEMA, purpose='sales_reply')
+            business_id=business['id'], schema=REPLY_SCHEMA, purpose='sales_reply')
         if isinstance(answer, dict):
             text = str(answer.get('body') or '')
     except Exception:
+        if strict:
+            raise
         text = ''
     ok, _ = validate(text, move, facts)
     body = text.strip() if ok else SAFE_FALLBACK[move]
@@ -396,7 +412,18 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
     """Send one letter and record it, or record why it did not go. Returns the
     stored message id, or None when SMTP refused."""
     person_id, address = person['id'], person['email']
-    full = body + guards.footer(business['id'], person_id, settings=settings)
+    chat_link = False
+    full = body
+    if move != GREET:
+        from . import chat
+        with connect(settings.db_path) as db:
+            already = db.execute(
+                "SELECT 1 FROM log WHERE business_id=? AND person_id=? AND event='chat_link_sent'",
+                (business['id'], person_id)).fetchone()
+        if not already:
+            full += '\nPrefer to reply in chat: ' + chat.page_url(settings, business['id'], person_id) + '\n'
+            chat_link = True
+    full += guards.footer(business['id'], person_id, settings=settings)
     message = build_message(business, person, subject, full,
                             {**guards.unsubscribe_headers(settings, business['id'], person_id), **(headers or {})})
     moment = now_utc or datetime.now(timezone.utc)
@@ -453,6 +480,10 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
                        (stage, move, now(), person_id))
         else:
             db.execute('UPDATE people SET last_move=?,updated_at=? WHERE id=?', (move, now(), person_id))
+        if chat_link:
+            db.execute(
+                "INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)",
+                (business['id'], person_id, 'chat_link_sent', 'reply', now()))
     return message_id
 
 
@@ -592,6 +623,32 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
     return True
 
 
+def next_reply(business, person, message_row, *, llm=None, settings=None, strict=False):
+    """Decide and compose one reply. No SMTP, no footer, no email guards."""
+    settings = settings_or_default(settings)
+    text = message_row.get('body') or ''
+    subject = message_row.get('subject') or ''
+    with connect(settings.db_path) as db:
+        sent_moves = {row[0] for row in db.execute(
+            "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL",
+            (person['id'],))}
+    analysis = dict(ANALYSIS_FIELDS)
+    try:
+        analysis = analysis_from(call_llm(
+            llm, prompt('sales_analysis.md'),
+            json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
+                        'THREAD_SUBJECT': subject}, ensure_ascii=False),
+            business_id=business['id'], schema=ANALYSIS_SCHEMA, purpose='sales_analysis'))
+    except Exception:
+        if strict:
+            raise
+        pass
+    if analysis['hostile']:
+        return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
+    move = decide(analysis, sent_moves, business)
+    return move, compose_reply(business, person, text, analysis, move, llm=llm, strict=strict)
+
+
 def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None):
     """Decide and try to send one reply to one already-stored inbound message.
     Returns True when it went out, False when a guard blocked it (left
@@ -602,11 +659,11 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL", (person['id'],))}
     analysis = dict(ANALYSIS_FIELDS)
     try:
-        analysis = analysis_from((llm or ask)(
-            prompt('sales_analysis.md'),
+        analysis = analysis_from(call_llm(
+            llm, prompt('sales_analysis.md'),
             json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
                         'THREAD_SUBJECT': subject}, ensure_ascii=False),
-            schema=ANALYSIS_SCHEMA, purpose='sales_analysis'))
+            business_id=business['id'], schema=ANALYSIS_SCHEMA, purpose='sales_analysis'))
     except Exception:
         pass  # an unreadable analysis keeps discovery going; it never invents readiness
     if analysis['hostile']:
