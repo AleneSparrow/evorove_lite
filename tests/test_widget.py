@@ -537,3 +537,37 @@ def test_whatsapp_without_an_email_still_books(client, settings, monkeypatch):
     assert 'Meeting booked' in card.text and 'WhatsApp' in card.text
     assert 'Meetings booked' in client.get('/dashboard').text
 
+
+def test_one_phone_books_without_a_name_or_email(client, settings, monkeypatch):
+    from test_calendar import FakeGoogle, attach
+    from test_chat import _freeze_calendar, _meeting_ask
+
+    signup(client)
+    key = enable_widget(settings)
+    attach(settings, business(settings)['id'])
+    _freeze_calendar(monkeypatch)
+    google = FakeGoogle()
+    monkeypatch.setattr('app.calendar.httpx.Client', lambda *args, **kwargs: google)
+    monkeypatch.setattr(llm, 'ask', _with_contacts(_meeting_ask))
+    monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    opened = post_chat(client, key, 'Please call +1 305 555 0199')
+    assert '/book/' not in opened.json()['messages'][-1]['body']
+    person = people_for(settings)[0]
+    assert person['name'] == 'Website visitor'
+    assert '@' not in (person['email'] or '')
+    assert person['phone'] == '+1 305 555 0199'
+    offered = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
+    body = offered.json()['messages'][-1]['body']
+    assert '/book/' in body
+    assert 'any one of those is enough' not in body.lower()
+    booked = post_chat(client, key, '1', visitor=opened.json()['visitor'])
+    assert 'You are booked' in booked.json()['messages'][-1]['body']
+    assert 'invitation' not in booked.json()['messages'][-1]['body'].lower()
+    assert google.created and 'attendees' not in google.created[0]
+    named = post_chat(client, key, "I'm Dana Cole")
+    asked = post_chat(client, key, 'Can we schedule a call?', visitor=named.json()['visitor'])
+    dana = [row for row in people_for(settings) if row['name'] == 'Dana Cole'][0]
+    assert not dana['phone'] and '@' not in (dana['email'] or '')
+    assert '/book/' not in asked.json()['messages'][-1]['body']
+    assert 'email' in asked.json()['messages'][-1]['body'].lower()
+
