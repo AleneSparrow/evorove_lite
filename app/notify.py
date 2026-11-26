@@ -97,29 +97,6 @@ def daily_summary(settings, current=None):
         chunk += part + '\n'
     return telegram(settings, chunk) and delivered
 
-def system_email(settings, recipient, subject, body):
-    host = settings.get('SYSTEM_SMTP_HOST')
-    message = EmailMessage()
-    message['From'] = settings.get('SYSTEM_SMTP_FROM', 'dev@localhost')
-    message['To'] = recipient
-    message['Subject'] = subject
-    message.set_content(body)
-    if not host:
-        if urlparse(settings.base_url).hostname not in {'localhost', '127.0.0.1'}:
-            raise RuntimeError('System SMTP is not configured')
-        mailbox = Path('.local/mailbox')
-        mailbox.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path = mailbox / (str(uuid4()) + '.eml')
-        with open(path, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
-            file.write(message.as_string())
-        return True
-    with smtplib.SMTP(host, int(settings.get('SYSTEM_SMTP_PORT', '587')), timeout=15) as smtp:
-        smtp.starttls(context=ssl.create_default_context())
-        if settings.get('SYSTEM_SMTP_USER'):
-            smtp.login(settings.get('SYSTEM_SMTP_USER'), settings.get('SYSTEM_SMTP_PASSWORD'))
-        smtp.send_message(message)
-    return True
-
 
 def trial_ending(settings, business, current=None):
     from . import billing
@@ -146,3 +123,36 @@ def trial_ending(settings, business, current=None):
         db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'trial_ending_notice',?,?)",
                    (business['id'], detail, now()))
     return True
+
+
+def new_chat(settings, business, person, *, send=None):
+    """Tell the owner a visitor started a website chat. Never include message text."""
+    if not int(business.get('widget_notify') or 0):
+        return False
+    with connect(settings.db_path) as db:
+        row = db.execute("SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at LIMIT 1",
+                         (business['id'],)).fetchone()
+    if not row:
+        return False
+    email = (person.get('email') or '')
+    visitor = email if email and not email.endswith('.invalid') else 'A website visitor'
+    url = settings.base_url.rstrip('/') + '/app?person=' + person['id']
+    body = visitor + ' started a chat on your website.\nOpen the card: ' + url + '\n'
+    return (send or system_email)(settings, row[0], 'New chat on your website', body)
+
+
+def chat_reply_failed(settings, business, person, *, send=None):
+    """One owner notice that live chat could not answer. No message text."""
+    with connect(settings.db_path) as db:
+        if db.execute("SELECT 1 FROM log WHERE business_id=? AND person_id=? AND event='chat_reply_failed'",
+                      (business['id'], person['id'])).fetchone():
+            return False
+        db.execute("INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)",
+                   (business['id'], person['id'], 'chat_reply_failed', 'model', now()))
+        row = db.execute("SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at LIMIT 1",
+                         (business['id'],)).fetchone()
+    if not row:
+        return False
+    url = settings.base_url.rstrip('/') + '/app?person=' + person['id']
+    body = 'A chat reply failed. We will continue by email.\nOpen the card: ' + url + '\n'
+    return (send or system_email)(settings, row[0], 'Chat could not reply', body)

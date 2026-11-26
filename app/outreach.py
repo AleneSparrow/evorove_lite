@@ -241,7 +241,7 @@ def validate(text, move, allowed_facts):
     return not problems, problems
 
 
-def compose_reply(business, person, inbound, analysis, move, *, llm=None, settings=None, google=None, now_utc=None):
+def compose_reply(business, person, inbound, analysis, move, *, llm=None, settings=None, google=None, now_utc=None, strict=False):
     """Phrase the decided move, validate it, fall back when it does not pass."""
     if move in VERBATIM_MOVES:
         body = SAFE_FALLBACK[move]
@@ -261,6 +261,8 @@ def compose_reply(business, person, inbound, analysis, move, *, llm=None, settin
             if isinstance(answer, dict):
                 text = str(answer.get('body') or '')
         except Exception:
+            if strict:
+                raise
             text = ''
     ok, _ = validate(text, move, facts)
     body = text.strip() if ok else SAFE_FALLBACK[move]
@@ -463,7 +465,18 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
     """Send one letter and record it, or record why it did not go. Returns the
     stored message id, or None when SMTP refused."""
     person_id, address = person['id'], person['email']
-    full = body + guards.footer(business['id'], person_id, settings=settings)
+    chat_link = False
+    full = body
+    if move != GREET and int(business.get('widget_chat_link') or 0) == 1:
+        from . import chat
+        with connect(settings.db_path) as db:
+            already = db.execute(
+                "SELECT 1 FROM log WHERE business_id=? AND person_id=? AND event='chat_link_sent'",
+                (business['id'], person_id)).fetchone()
+        if not already:
+            full += '\nPrefer to reply in chat: ' + chat.page_url(settings, business['id'], person_id) + '\n'
+            chat_link = True
+    full += guards.footer(business['id'], person_id, settings=settings)
     message = build_message(business, person, subject, full,
                             {**guards.unsubscribe_headers(settings, business['id'], person_id), **(headers or {})})
     if thread_id:
@@ -530,6 +543,10 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
                        (stage, move, now(), person_id))
         else:
             db.execute('UPDATE people SET last_move=?,updated_at=? WHERE id=?', (move, now(), person_id))
+        if chat_link:
+            db.execute(
+                "INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)",
+                (business['id'], person_id, 'chat_link_sent', 'reply', now()))
     return message_id
 
 
@@ -701,6 +718,34 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
                  subject=message['subject'], text=text, send=send, llm=llm, now_utc=now_utc,
                  thread_id=message.get('gmail_thread_id'))
     return True
+
+
+def next_reply(business, person, message_row, *, llm=None, settings=None, strict=False):
+    """Decide and compose one chat reply through the same sales brain. No SMTP."""
+    settings = settings_or_default(settings)
+    text = message_row.get('body') or ''
+    subject = message_row.get('subject') or ''
+    with connect(settings.db_path) as db:
+        sent_moves = {row[0] for row in db.execute(
+            "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL",
+            (person['id'],))}
+    analysis = dict(ANALYSIS_FIELDS)
+    if llm is not None or available(settings, business['id']):
+        try:
+            analysis = analysis_from((llm or ask)(
+                prompt('sales_analysis.md'),
+                json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
+                            'THREAD_SUBJECT': subject}, ensure_ascii=False),
+                schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
+        except Exception:
+            if strict:
+                raise
+    if not analysis['wants_meeting'] and WANTS_MEETING.search(text or ''):
+        analysis['wants_meeting'] = True
+    if analysis['hostile']:
+        return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
+    move = decide(analysis, sent_moves, business)
+    return move, compose_reply(business, person, text, analysis, move, llm=llm, settings=settings, strict=strict)
 
 
 def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None,

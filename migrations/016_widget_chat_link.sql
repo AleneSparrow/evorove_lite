@@ -1,0 +1,1 @@
+ALTER TABLE businesses ADD COLUMN widget_chat_link INTEGER NOT NULL DEFAULT 0;

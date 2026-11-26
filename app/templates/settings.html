@@ -52,7 +52,33 @@
 <p class="field-hint">For a mailbox that is not Gmail. Most owners should use Connect Gmail above instead.</p>
 {% for protocol, port in [('smtp',587),('imap',993)] %}<fieldset><legend>{{ protocol|upper }}</legend><label>Host<input name="{{ protocol }}_host" value="{{ business[protocol ~ '_host'] or '' }}"></label><label>Port<input type="number" name="{{ protocol }}_port" min="1" max="65535" value="{{ business[protocol ~ '_port'] or port }}"></label><label>Username<input name="{{ protocol }}_user" autocomplete="off" value="{{ business[protocol ~ '_user'] or '' }}"></label><label>Password<input type="password" name="{{ protocol }}_password" autocomplete="new-password" value=""></label><p>Leave blank to keep the saved password. Saved passwords are never displayed.</p></fieldset>{% endfor %}
 </details>
+<fieldset id="chat-on-your-website"><legend>Chat on your website</legend>
+<p class="field-hint">Paste one line on your site. Evorove sells your offer to your visitors. No code settings.</p>
+<label>Embed code<textarea id="widget-snippet" readonly rows="3">{{ widget_snippet }}</textarea></label>
+<button type="button" id="copy-widget-code" class="secondary">Copy code</button>
+<ol class="install-steps">
+<li>Wix: Settings → Custom Code → Add to Body → paste → Apply.</li>
+<li>Squarespace: Settings → Developer Tools → Code Injection → Footer → paste.</li>
+<li>WordPress: Appearance → Theme File Editor, or a “Header and Footer” plugin → paste before &lt;/body&gt;.</li>
+<li>Shopify: Online Store → Themes → Edit code → theme.liquid → paste before &lt;/body&gt;.</li>
+<li>Webflow: Site Settings → Custom Code → Footer Code → paste → Publish.</li>
+<li>GoDaddy: Website Builder → Settings → Header/Footer code → Footer → paste.</li>
+</ol>
+<label>Allowed websites<textarea name="widget_sites" rows="4" placeholder="example.com">{{ business.widget_sites or '' }}</textarea></label>
+<p class="field-hint">One domain per line. Empty means the widget does not answer. Include the host visitors actually use, for example shop.example.com.</p>
+<label class="checkbox"><input type="checkbox" name="widget_enabled" {% if business.widget_enabled %}checked{% endif %}>Show the chat on allowed websites</label>
+<label class="checkbox"><input type="checkbox" name="widget_notify" {% if business.widget_notify %}checked{% endif %}>Email me when a visitor starts a chat</label>
+<label class="checkbox"><input type="checkbox" name="widget_chat_link" {% if business.widget_chat_link %}checked{% endif %}>Include a personal chat link in reply emails</label>
+<label>Accent color<input id="widget-accent" type="color" name="widget_accent" value="{{ business.widget_accent or '#ff4d1a' }}"></label>
+<div id="widget-preview" class="widget-preview" data-accent="{{ business.widget_accent or '#ff4d1a' }}">
+<div class="widget-preview-panel" aria-hidden="true"><p class="widget-preview-head">{{ business.sender_name or business.name or 'Chat' }}</p><p class="widget-preview-bubble">Ask anything about this offer — I answer right away.</p></div>
+<button type="button" class="widget-preview-launcher" tabindex="-1" aria-hidden="true">Chat</button>
+</div>
+</fieldset>
 <button>Save settings</button></form>
+<form method="post" action="/app/settings/widget-key"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reissue public key</button></form>
+<p class="field-hint">Reissuing stops the old embed line until you paste the new one.</p>
+<script src="/static/settings.js" defer></script>
 <section class="calendar-settings">
 <h2>Calendar</h2>
 {% if request.query_params.get('calendar') == 'connected' %}<p role="status">Google Calendar connected.</p>{% endif %}
@@ -89,6 +115,8 @@
 {% endfor %}
 </ul>
 </section>
+<a href="/app">Back to board</a>
+</div>
 <a href="/app">Back to board</a>
 </div>
 {% endblock %}
