@@ -7,14 +7,14 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, contacts, outreach, search
+from . import auth, billing, board, chat, contacts, outreach, search, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -45,6 +45,8 @@ def static_cache_control(path):
     not re-downloaded on every page load."""
     if path == "/favicon.ico":
         return "public, max-age=604800"
+    if path == "/widget.js":
+        return "public, max-age=3600"
     if not path.startswith("/static/"):
         return "no-store"
     if path == "/static/style.css":
@@ -401,11 +403,66 @@ def create_app(settings=None, *, scheduler_enabled=True):
         url = await run_in_threadpool(billing.portal, s, user)
         return RedirectResponse(url, status_code=303)
 
+    def widget_json(request, payload, status, business):
+        response = JSONResponse(payload, status_code=status)
+        origin = widget.cors_origin(business, request.headers.get("origin"))
+        if origin:
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "content-type"
+        return response
+
     @app.get('/app/settings')
     def settings_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'settings.html', business=board.business(s, user['business_id']))
+        key = widget.ensure_key(s, user['business_id'])
+        return render(request, 'settings.html', business=board.business(s, user['business_id']),
+                      widget_snippet=widget.snippet(s, key))
+
+    @app.post('/app/settings/widget-key')
+    async def reissue_widget_key(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(widget.reissue_key, s, user['business_id'])
+        return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.get("/widget.js")
+    def widget_script():
+        return FileResponse(ROOT / "app/static/widget.js", media_type="text/javascript; charset=utf-8")
+
+    @app.get("/widget/config")
+    def widget_config(request: Request, key: str = ""):
+        status, payload, business = widget.config(request.app.state.settings, request.headers.get("origin"), key)
+        return widget_json(request, payload, status, business)
+
+    @app.get("/widget/demo")
+    def widget_demo(request: Request, key: str = ""):
+        response = templates.TemplateResponse(request=request, name="widget_demo.html", context={"key": key})
+        return apply_security_headers(response)
+
+    @app.post("/widget/messages")
+    async def widget_send(request: Request):
+        content_type = request.headers.get("content-type", "")
+        if content_type.split(";")[0] != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "Use a form")
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 16384:
+                raise HTTPException(413, "Form is too large")
+        fields = {key: values[0] for key, values in parse_qs(body.decode(), keep_blank_values=True).items()}
+        s = request.app.state.settings
+        origin = request.headers.get("origin")
+        ip = auth.client_ip(request)
+
+        def handle():
+            return widget.accept(s, origin, ip, fields)
+
+        status, payload, business = await run_in_threadpool(handle)
+        return widget_json(request, payload, status, business)
 
     @app.post('/app/settings')
     async def update_settings(request: Request):
@@ -462,6 +519,37 @@ def create_app(settings=None, *, scheduler_enabled=True):
             raise HTTPException(413, "Event is too large")
         await run_in_threadpool(billing.webhook, request.app.state.settings, payload, request.headers.get("x-signature"))
         return {"ok": True}
+
+    @app.get("/c/{token}")
+    def chat_page(request: Request, token: str):
+        s = request.app.state.settings
+        business, person = chat.person_for(s, token)
+        status, view = chat.page(s, token, business, person)
+        return templates.TemplateResponse(request=request, name="chat.html", context=view, status_code=status)
+
+    @app.post("/c/{token}/messages")
+    async def chat_send(request: Request, token: str):
+        origin = request.headers.get("origin")
+        if origin == "null" or (origin and origin.rstrip("/") not in allowed_origins(request.app.state.settings)):
+            raise HTTPException(403, "Invalid origin")
+        content_type = request.headers.get("content-type", "")
+        if content_type.split(";")[0] != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "Use a form")
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 16384:
+                raise HTTPException(413, "Form is too large")
+        fields = {key: values[0] for key, values in parse_qs(body.decode(), keep_blank_values=True).items()}
+        s = request.app.state.settings
+
+        def handle():
+            business, person = chat.person_for(s, token)
+            return chat.accept(s, token, business, person, fields)
+
+        status, view = await run_in_threadpool(handle)
+        name = "chat_messages.html" if request.headers.get("hx-request") == "true" else "chat.html"
+        return templates.TemplateResponse(request=request, name=name, context=view, status_code=status)
 
     return app
 
