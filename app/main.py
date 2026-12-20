@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, catalog, chat, contacts, gmail, keys, naics, outlook, outreach, parser, search, social, widget
+from . import auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, gmail, keys, naics, outlook, outreach, parser, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -454,22 +454,78 @@ def create_app(settings=None, *, scheduler_enabled=True):
         return RedirectResponse('/app/search-preview', status_code=303)
 
     @app.get('/app/contacts')
-    def contacts_page(request: Request):
+    def contacts_page_redirect(request: Request):
+        auth.current_user(request.app.state.settings, request)
+        return RedirectResponse('/app/base?add=1', status_code=303)
+
+    def _require_contacts_access(settings_, business_id):
+        business_ = board.business(settings_, business_id)
+        if business_['plan'] not in {'starter', 'pro'} or not billing.entitled(business_, settings=settings_):
+            raise HTTPException(403, 'An active Starter or Pro subscription is required')
+
+    @app.get('/app/base')
+    def base_page(request: Request):
+        s = request.app.state.settings
+        auth.current_user(s, request)
+        return render(request, 'app_base.html', report=None, preview=None, preview_error=None,
+                      columns=contacts.COLUMNS, open_panel=request.query_params.get('add') == '1')
+
+    @app.post('/app/base/manual')
+    async def base_add_manual(request: Request):
+        fields = await form(request)
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'contacts.html', report=None, columns=contacts.COLUMNS)
+        _require_contacts_access(s, user['business_id'])
+        added, reason = await run_in_threadpool(contacts.add_one, s, user['business_id'], fields)
+        report = {'added': 1 if added else 0, 'skipped': 0 if added else 1,
+                  'issues': [] if added else [{'row': 1, 'reason': reason}]}
+        return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
+                      columns=contacts.COLUMNS, open_panel=True)
 
-    @app.post('/app/contacts')
-    async def add_contacts(request: Request):
+    @app.post('/app/base/csv')
+    async def base_add_csv(request: Request):
         fields = await form(request, upload=True)
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        business = board.business(s, user['business_id'])
-        if business['plan'] not in {'starter', 'pro'} or not billing.entitled(business, settings=s):
-            raise HTTPException(403, 'An active Starter or Pro subscription is required')
+        _require_contacts_access(s, user['business_id'])
         rows = contacts.csv_rows(fields['csv']) if 'csv' in fields else [fields]
         report = await run_in_threadpool(contacts.add, s, user['business_id'], rows)
-        return render(request, 'contacts.html', report=report, columns=contacts.COLUMNS)
+        return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
+                      columns=contacts.COLUMNS, open_panel=True)
+
+    @app.post('/app/base/collect')
+    async def base_collect(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        _require_contacts_access(s, user['business_id'])
+        preview, preview_error = None, None
+        try:
+            site = collect.site_from_input(fields.get('query', ''))
+        except collect.NeedsWebsite:
+            preview_error = 'That looks like a personal email address. Enter the company website instead.'
+        else:
+            if not site:
+                preview_error = 'Enter a company website or work email address.'
+            else:
+                preview = await run_in_threadpool(collect.collect, site)
+                if preview.get('blocked'):
+                    preview_error = 'This site asks automated visitors not to access it (robots.txt).'
+                    preview = None
+        return render(request, 'app_base.html', report=None, preview=preview, preview_error=preview_error,
+                      columns=contacts.COLUMNS, open_panel=True)
+
+    @app.post('/app/base/collect/confirm')
+    async def base_collect_confirm(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        _require_contacts_access(s, user['business_id'])
+        added, reason = await run_in_threadpool(contacts.add_one, s, user['business_id'], fields)
+        report = {'added': 1 if added else 0, 'skipped': 0 if added else 1,
+                  'issues': [] if added else [{'row': 1, 'reason': reason}]}
+        return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
+                      columns=contacts.COLUMNS, open_panel=True)
 
     @app.get('/app/billing')
     def billing_page(request: Request):

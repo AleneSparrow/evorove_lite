@@ -318,6 +318,28 @@ legend{padding:0 8px;font-weight:600}
 .keyword-suggestions button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:var(--text);font:inherit;text-align:left}
 .keyword-suggestions button:hover{background:var(--inset);color:var(--text)}
 .keyword-suggestion-count{flex:none;font-size:12px;color:var(--muted)}
+.add-contacts{margin:24px 0}
+.add-contacts summary{font-size:clamp(20px,3vw,24px)}
+.tabs{margin-top:12px}
+.tab-input{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px}
+.tab-labels{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.tab-labels label{margin:0;padding:8px 14px;border:1px solid var(--line);border-radius:999px;font-weight:600;font-size:13px;cursor:pointer;background:var(--card)}
+.tab-panel{display:none}
+#tab-collect:checked ~ .tab-labels label[for=tab-collect],
+#tab-manual:checked ~ .tab-labels label[for=tab-manual],
+#tab-csv:checked ~ .tab-labels label[for=tab-csv]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+#tab-collect:checked ~ #panel-collect,
+#tab-manual:checked ~ #panel-manual,
+#tab-csv:checked ~ #panel-csv{display:block}
+.compact-row,.collected-row{display:grid;grid-template-columns:repeat(6,1fr);gap:12px;align-items:end}
+.compact-row label,.collected-row label{margin:0}
+.compact-row button,.collected-row button{grid-column:span 1}
+.collected-row-actions{grid-column:1/-1;display:flex;gap:12px}
+.field-missing input{border-color:var(--accent);background:var(--inset)}
+@media (max-width:600px){
+  .compact-row,.collected-row{grid-template-columns:repeat(2,1fr)}
+  .compact-row button{grid-column:1/-1}
+}
 .mailbox-connect{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin:16px 0 4px}
 .mailbox .mailbox-connect form{margin:0}
 details.other-email{padding:0;border:0}
