@@ -1,5 +1,7 @@
 """A cancelled subscription whose paid period is over can be replaced, even if
 subscription_expired never arrived; one still inside its period cannot."""
+from datetime import datetime, timedelta, timezone
+
 import httpx
 import pytest
 
@@ -7,13 +9,16 @@ from app import billing
 from app.db import connect
 from test_core import client, settings, signup, business, event, deliver, form
 
-PAST, FUTURE = '2020-01-01T00:00:00+00:00', '2099-01-01T00:00:00+00:00'
+PAST, FUTURE = timedelta(days=-1), timedelta(days=1)
 
 
 def set_state(settings, status, ends, subscription='sub-old'):
+    if isinstance(ends, timedelta):
+        ends = (datetime.now(timezone.utc) + ends).isoformat()
     with connect(settings.db_path) as db:
         db.execute('UPDATE businesses SET plan=?,subscription_status=?,subscription_ends_at=?,ls_subscription_id=?',
                    ('pro', status, ends, subscription))
+    return ends
 
 
 @pytest.mark.parametrize('status,ends,status_code', [
@@ -32,7 +37,7 @@ def test_checkout_is_blocked_only_while_access_lasts(client, settings, monkeypat
 @pytest.mark.parametrize('ends,replaced', [(PAST, True), (FUTURE, False)])
 def test_new_subscription_replaces_only_a_lapsed_cancelled_one(client, settings, ends, replaced):
     signup(client)
-    set_state(settings, 'cancelled', ends)
+    ends = set_state(settings, 'cancelled', ends)
     new = event(business(settings)['id'], stamp='2026-11-10T10:00:00Z')
     new['data']['id'] = 'sub-new'
     assert deliver(client, settings, new).status_code == 200

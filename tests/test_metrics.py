@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
@@ -24,46 +24,51 @@ def add_message(db, person_id, message_id, direction, created, move=None):
                (message_id, person_id, direction, 'Hello', move, created))
 
 
-def seed(settings):
+def seed(settings, current=CURRENT):
+    # Today uses UTC midnight; older activity stays in the same rolling windows.
+    def on_day(days_ago, hour, minute=0):
+        return (current - timedelta(days=days_ago)).replace(
+            hour=hour, minute=minute, second=0, microsecond=0).isoformat()
+
     with connect(settings.db_path) as db:
         own = db.execute('SELECT id FROM businesses ORDER BY created_at').fetchone()[0]
         other = 'other-biz'
         db.execute('INSERT INTO businesses (id,name,created_at) VALUES (?,?,?)', (other, 'Other Co', now()))
         created = {
-            'today-a': at(2026, 11, 3, 10), 'today-b': at(2026, 11, 3, 11),
-            'week': at(2026, 10, 30, 12), 'month': at(2026, 10, 10, 12), 'old': at(2026, 9, 1, 12),
+            'today-a': on_day(0, 10), 'today-b': on_day(0, 11),
+            'week': on_day(4, 12), 'month': on_day(24, 12), 'old': on_day(63, 12),
         }
         for person_id, created_at in created.items():
             add_person(db, own, person_id, created_at)
-        add_person(db, other, 'foreign', at(2026, 11, 3, 10))
-        add_message(db, 'today-a', 'm-greet', 'out', at(2026, 11, 3, 12), 'greet')
-        add_message(db, 'today-a', 'm-reply', 'in', at(2026, 11, 3, 13))
-        add_message(db, 'today-a', 'm-offer', 'out', at(2026, 11, 3, 14), 'OFFER')
-        add_message(db, 'week', 'm-week-greet', 'out', at(2026, 10, 30, 13), 'greet')
-        add_message(db, 'week', 'm-week-reply', 'in', at(2026, 10, 30, 14))
-        add_message(db, 'month', 'm-month-greet', 'out', at(2026, 10, 10, 13), 'greet')
-        add_message(db, 'today-b', 'm-later', 'out', at(2026, 11, 3, 12, 30), 'confirm_need')
-        add_message(db, 'foreign', 'm-foreign', 'out', at(2026, 11, 3, 12), 'greet')
+        add_person(db, other, 'foreign', on_day(0, 10))
+        add_message(db, 'today-a', 'm-greet', 'out', on_day(0, 12), 'greet')
+        add_message(db, 'today-a', 'm-reply', 'in', on_day(0, 13))
+        add_message(db, 'today-a', 'm-offer', 'out', on_day(0, 14), 'OFFER')
+        add_message(db, 'week', 'm-week-greet', 'out', on_day(4, 13), 'greet')
+        add_message(db, 'week', 'm-week-reply', 'in', on_day(4, 14))
+        add_message(db, 'month', 'm-month-greet', 'out', on_day(24, 13), 'greet')
+        add_message(db, 'today-b', 'm-later', 'out', on_day(0, 12, 30), 'confirm_need')
+        add_message(db, 'foreign', 'm-foreign', 'out', on_day(0, 12), 'greet')
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,created_at) VALUES (?,?,?,?,?,?)',
-                   ('pay-live', own, 'today-a', 'manual', 0, at(2026, 11, 3, 16)))
+                   ('pay-live', own, 'today-a', 'manual', 0, on_day(0, 16)))
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,created_at) VALUES (?,?,?,?,?,?)',
-                   ('pay-test', own, 'today-a', 'manual', 1, at(2026, 11, 3, 16, 1)))
+                   ('pay-test', own, 'today-a', 'manual', 1, on_day(0, 16, 1)))
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,created_at) VALUES (?,?,?,?,?,?)',
-                   ('pay-old', own, 'month', 'manual', 0, at(2026, 10, 10, 16)))
+                   ('pay-old', own, 'month', 'manual', 0, on_day(24, 16)))
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,created_at) VALUES (?,?,?,?,?,?)',
-                   ('pay-foreign', other, 'foreign', 'manual', 0, at(2026, 11, 3, 16)))
-        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (own, 'today-a@example.com', 'unsubscribe', at(2026, 11, 3, 17)))
-        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (own, 'today-b@example.com', 'bounce', at(2026, 11, 3, 17)))
-        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (own, 'month@example.com', 'Unsubscribe', at(2026, 10, 10, 17)))
-        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (other, 'foreign@example.com', 'unsubscribe', at(2026, 11, 3, 17)))
+                   ('pay-foreign', other, 'foreign', 'manual', 0, on_day(0, 16)))
+        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (own, 'today-a@example.com', 'unsubscribe', on_day(0, 17)))
+        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (own, 'today-b@example.com', 'bounce', on_day(0, 17)))
+        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (own, 'month@example.com', 'Unsubscribe', on_day(24, 17)))
+        db.execute('INSERT INTO suppressions VALUES (?,?,?,?)', (other, 'foreign@example.com', 'unsubscribe', on_day(0, 17)))
         db.execute('INSERT INTO runs (id,business_id,kind,started_at,status,tokens_in,tokens_out) VALUES (?,?,?,?,?,?,?)',
-                   ('run-search', own, 'search', at(2026, 11, 3, 9), 'ok', 10, 4))
+                   ('run-search', own, 'search', on_day(0, 9), 'ok', 10, 4))
         db.execute('INSERT INTO runs (id,business_id,kind,started_at,status,tokens_in,tokens_out) VALUES (?,?,?,?,?,?,?)',
-                   ('run-send', own, 'send', at(2026, 11, 3, 18), 'ok', 3, 1))
+                   ('run-send', own, 'send', on_day(0, 18), 'ok', 3, 1))
         db.execute('INSERT INTO runs (id,business_id,kind,started_at,status,tokens_in,tokens_out) VALUES (?,?,?,?,?,?,?)',
-                   ('run-old', own, 'search', at(2026, 10, 10, 9), 'ok', 100, 0))
+                   ('run-old', own, 'search', on_day(24, 9), 'ok', 100, 0))
         db.execute('INSERT INTO runs (id,business_id,kind,started_at,status,tokens_in,tokens_out) VALUES (?,?,?,?,?,?,?)',
-                   ('run-foreign', other, 'search', at(2026, 11, 3, 9), 'ok', 99999, 0))
+                   ('run-foreign', other, 'search', on_day(0, 9), 'ok', 99999, 0))
     return own
 
 
@@ -106,7 +111,7 @@ def signup_business(settings):
 
 def test_metrics_page_shows_this_business_only(client, settings):
     signup(client)
-    seed(settings)
+    seed(settings, datetime.now(timezone.utc))
     page = client.get('/app/metrics')
     assert page.status_code == 200
     assert 'What happened.' in page.text and 'First letters' in page.text and '50.0% of the previous step' in page.text

@@ -322,8 +322,8 @@ def test_book_page_shows_only_free_time_and_business_name(client, settings, monk
     from test_app import add_person
     pid = add_person(settings, bid)
     attach(settings, bid)
-    start = datetime(2026, 11, 25, 15, tzinfo=timezone.utc)
-    slot = f'{start.isoformat()}|{start.replace(hour=16).isoformat()}'
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    slot = f'{start.isoformat()}|{(start + timedelta(hours=1)).isoformat()}'
     with connect(settings.db_path) as db:
         token = _token_from(calendar.issue_book_link(db, settings, bid, pid, slot))
     page = client.get('/book/' + token)
@@ -344,8 +344,8 @@ def test_book_link_expires_after_booking(client, settings, monkeypatch):
     from test_app import add_person
     pid = add_person(settings, bid)
     attach(settings, bid)
-    start = datetime(2026, 11, 25, 15, tzinfo=timezone.utc)
-    slot = f'{start.isoformat()}|{start.replace(hour=16).isoformat()}'
+    start = datetime.now(timezone.utc) + timedelta(days=1)
+    slot = f'{start.isoformat()}|{(start + timedelta(hours=1)).isoformat()}'
     with connect(settings.db_path) as db:
         token = _token_from(calendar.issue_book_link(db, settings, bid, pid, slot))
 
@@ -355,7 +355,7 @@ def test_book_link_expires_after_booking(client, settings, monkeypatch):
             '''INSERT INTO meetings (id,business_id,person_id,status,created_at,starts_at,ends_at,timezone,meet_link)
                VALUES (?,?,?,?,?,?,?,?,?)''',
             ('meet-book', biz['id'], person['id'], 'booked', stamp, start.isoformat(),
-             start.replace(hour=16).isoformat(), 'America/New_York', 'https://meet.google.com/abc-defg'))
+             (start + timedelta(hours=1)).isoformat(), 'America/New_York', 'https://meet.google.com/abc-defg'))
         db.commit()
         return {'starts_at': start.isoformat(), 'meet_link': 'https://meet.google.com/abc-defg'}
 

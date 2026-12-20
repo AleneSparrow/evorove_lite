@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
@@ -28,37 +28,41 @@ def add_message(db, person_id, message_id, direction, created, move=None):
                (message_id, person_id, direction, 'Hello', move, created))
 
 
-def seed(settings):
+def seed(settings, current=CURRENT):
+    # Keep all activity at fixed offsets from the report clock.
+    def ago(days=0, *, hours=0):
+        return (current - timedelta(days=days, hours=hours)).isoformat()
+
     with connect(settings.db_path) as db:
         own = db.execute('SELECT id FROM businesses ORDER BY created_at').fetchone()[0]
         other = 'other-biz'
         db.execute('INSERT INTO businesses (id,name,created_at) VALUES (?,?,?)', (other, 'Other Co', now()))
-        add_person(db, own, 'own-cold', at(2026, 11, 25, 10), source='owner', stage='cold')
-        add_person(db, own, 'own-progress', at(2026, 11, 20, 10), source='owner', stage='in_progress')
-        add_person(db, own, 'search-offer', at(2026, 11, 5, 10), source='https://found.example', stage='offer_made')
-        add_person(db, own, 'search-paid', at(2026, 10, 10, 10), source='https://found.example', stage='done')
-        add_person(db, own, 'old', at(2026, 7, 1, 10), source='owner', stage='cold')
-        add_person(db, other, 'foreign', at(2026, 11, 25, 10), source='owner', stage='done')
-        add_message(db, 'own-progress', 'm-own-greet', 'out', at(2026, 11, 20, 12), 'greet')
-        add_message(db, 'own-progress', 'm-own-reply', 'in', at(2026, 11, 21, 12))
-        add_message(db, 'search-offer', 'm-search-greet', 'out', at(2026, 11, 6, 12), 'greet')
-        add_message(db, 'search-offer', 'm-search-reply', 'in', at(2026, 11, 7, 12))
-        add_message(db, 'search-offer', 'm-search-offer', 'out', at(2026, 11, 8, 12), 'OFFER')
-        add_message(db, 'search-paid', 'm-paid-greet', 'out', at(2026, 10, 11, 12), 'greet')
-        add_message(db, 'search-paid', 'm-paid-offer', 'out', at(2026, 10, 20, 12), 'offer')
-        add_message(db, 'foreign', 'm-foreign-greet', 'out', at(2026, 11, 25, 12), 'greet')
-        add_message(db, 'foreign', 'm-foreign-reply', 'in', at(2026, 11, 25, 13))
-        add_message(db, 'foreign', 'm-foreign-offer', 'out', at(2026, 11, 25, 14), 'offer')
+        add_person(db, own, 'own-cold', ago(0, hours=5), source='owner', stage='cold')
+        add_person(db, own, 'own-progress', ago(5, hours=5), source='owner', stage='in_progress')
+        add_person(db, own, 'search-offer', ago(20, hours=5), source='https://found.example', stage='offer_made')
+        add_person(db, own, 'search-paid', ago(46, hours=5), source='https://found.example', stage='done')
+        add_person(db, own, 'old', ago(147, hours=5), source='owner', stage='cold')
+        add_person(db, other, 'foreign', ago(0, hours=5), source='owner', stage='done')
+        add_message(db, 'own-progress', 'm-own-greet', 'out', ago(5, hours=3), 'greet')
+        add_message(db, 'own-progress', 'm-own-reply', 'in', ago(4, hours=3))
+        add_message(db, 'search-offer', 'm-search-greet', 'out', ago(19, hours=3), 'greet')
+        add_message(db, 'search-offer', 'm-search-reply', 'in', ago(18, hours=3))
+        add_message(db, 'search-offer', 'm-search-offer', 'out', ago(17, hours=3), 'OFFER')
+        add_message(db, 'search-paid', 'm-paid-greet', 'out', ago(45, hours=3), 'greet')
+        add_message(db, 'search-paid', 'm-paid-offer', 'out', ago(36, hours=3), 'offer')
+        add_message(db, 'foreign', 'm-foreign-greet', 'out', ago(0, hours=3), 'greet')
+        add_message(db, 'foreign', 'm-foreign-reply', 'in', ago(0, hours=2))
+        add_message(db, 'foreign', 'm-foreign-offer', 'out', ago(0, hours=1), 'offer')
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,amount_cents,created_at) VALUES (?,?,?,?,?,?,?)',
-                   ('pay-live', own, 'search-paid', 'manual', 0, 15000, at(2026, 10, 21, 12)))
+                   ('pay-live', own, 'search-paid', 'manual', 0, 15000, ago(35, hours=3)))
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,amount_cents,created_at) VALUES (?,?,?,?,?,?,?)',
-                   ('pay-test', own, 'search-paid', 'manual', 1, 99000, at(2026, 11, 25, 12)))
+                   ('pay-test', own, 'search-paid', 'manual', 1, 99000, ago(0, hours=3)))
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,amount_cents,created_at) VALUES (?,?,?,?,?,?,?)',
-                   ('pay-sub', own, None, 'lemonsqueezy', 0, 4900, at(2026, 11, 25, 12)))
+                   ('pay-sub', own, None, 'lemonsqueezy', 0, 4900, ago(0, hours=3)))
         db.execute('INSERT INTO payments (id,business_id,person_id,source,test_mode,amount_cents,created_at) VALUES (?,?,?,?,?,?,?)',
-                   ('pay-foreign', other, 'foreign', 'manual', 0, 99999, at(2026, 11, 25, 12)))
+                   ('pay-foreign', other, 'foreign', 'manual', 0, 99999, ago(0, hours=3)))
         db.execute('INSERT INTO meetings (id,business_id,person_id,created_at) VALUES (?,?,?,?)',
-                   ('meet-foreign', other, 'foreign', at(2026, 11, 25, 12)))
+                   ('meet-foreign', other, 'foreign', ago(0, hours=3)))
     return own
 
 
@@ -201,7 +205,7 @@ def test_dashboard_page_empty_state_and_results_link(client, settings):
 
 def test_dashboard_page_counts_this_business_only(client, settings):
     signup(client)
-    seed(settings)
+    seed(settings, datetime.now(timezone.utc))
     page = client.get('/dashboard')
     assert page.status_code == 200
     assert 'People added' in page.text and 'Replied' in page.text and 'Paid' in page.text

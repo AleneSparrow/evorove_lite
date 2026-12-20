@@ -1,7 +1,7 @@
 """Regression coverage for paid-through cancellation and unsafe owner notes."""
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -14,7 +14,7 @@ from test_pricing import activate, upload
 
 @pytest.mark.parametrize('plan', ['starter', 'pro'])
 @pytest.mark.parametrize('ends,allowed', [
-    ('2099-01-01T07:00:00+07:00', True),
+    ('future', True),
     ('2026-11-03T13:00:00Z', False),
     ('2020-01-01T00:00:00Z', False),
     (None, False), ('invalid', False), ('2099-01-01T00:00:00', False),
@@ -22,6 +22,9 @@ from test_pricing import activate, upload
 def test_cancelled_access_across_webhook_import_search_and_scheduler(client, settings, monkeypatch, plan, ends, allowed):
     signup(client)
     activate(settings, plan)
+    if ends == 'future':
+        ends = (datetime.now(timezone.utc) + timedelta(days=3)).astimezone(
+            timezone(timedelta(hours=7))).isoformat()
     snapshot = event(business(settings)['id'], status='cancelled')
     snapshot['meta']['event_name'] = 'subscription_cancelled'
     snapshot['data']['attributes'].update(ends_at=ends, variant_id=200 if plan == 'pro' else 100)

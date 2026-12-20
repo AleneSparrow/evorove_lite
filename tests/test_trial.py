@@ -12,8 +12,10 @@ from test_guards import DAYTIME, add_out_messages, make_business, make_person
 
 
 def trial_event(bid, *, status='on_trial', plan='starter', stamp='2026-11-03T10:00:00Z',
-                ends='2099-01-10T00:00:00Z', customer_id=7, sub='sub-trial',
+                ends=None, customer_id=7, sub='sub-trial',
                 email='owner@example.com', name='subscription_created'):
+    if ends is None:
+        ends = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
     payload = event(bid, stamp=stamp, status=status)
     payload['meta']['event_name'] = name
     payload['meta']['event_id'] = str(uuid4())
@@ -33,7 +35,7 @@ def test_webhook_on_trial_grants_plan_access_and_is_idempotent(client, settings)
     row = business(settings)
     assert row['subscription_status'] == 'on_trial'
     assert row['plan'] == 'pro'
-    assert row['trial_ends_at'] == '2099-01-10T00:00:00+00:00'
+    assert row['trial_ends_at'] == payload['data']['attributes']['trial_ends_at']
     assert billing.entitled(row)
     assert billing.can_search(row)
     with connect(settings.db_path) as db:
@@ -49,12 +51,14 @@ def test_webhook_on_trial_grants_plan_access_and_is_idempotent(client, settings)
 def test_trial_end_becomes_active_or_lapses(client, settings):
     signup(client)
     bid = business(settings)['id']
-    assert deliver(client, settings, trial_event(bid)).status_code == 200
-    paid = trial_event(bid, status='active', stamp='2026-11-06T10:00:01Z', name='subscription_updated')
+    payload = trial_event(bid)
+    assert deliver(client, settings, payload).status_code == 200
+    paid = trial_event(bid, status='active', stamp='2026-11-06T10:00:01Z', name='subscription_updated',
+                       ends=payload['data']['attributes']['trial_ends_at'])
     assert deliver(client, settings, paid).status_code == 200
     row = business(settings)
     assert row['subscription_status'] == 'active' and billing.entitled(row)
-    assert row['trial_ends_at'] == '2099-01-10T00:00:00+00:00'
+    assert row['trial_ends_at'] == payload['data']['attributes']['trial_ends_at']
 
     form(client, '/app', '/logout')
     signup(client, 'lapsed@example.com')
@@ -92,7 +96,9 @@ def test_trial_send_and_search_limits(client, settings, monkeypatch):
     settings.values['TRIAL_MAX_SEARCH_RUNS'] = '1'
     signup(client)
     bid = business(settings)['id']
-    assert deliver(client, settings, trial_event(bid, plan='pro', ends='2099-01-10T00:00:00Z')).status_code == 200
+    payload = trial_event(bid, plan='pro')
+    assert deliver(client, settings, payload).status_code == 200
+    starts = payload['data']['attributes']['trial_ends_at'][:10]
     with connect(settings.db_path) as db:
         for n in range(2):
             pid = str(uuid4())
@@ -102,7 +108,7 @@ def test_trial_send_and_search_limits(client, settings, monkeypatch):
             db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at) "
                        "VALUES (?,?, 'out','s','b','greet',?)", (str(uuid4()), pid, now()))
     html = client.get('/app').text
-    assert 'Trial limit reached. Your plan starts on 2099-01-10.' in html
+    assert f'Trial limit reached. Your plan starts on {starts}.' in html
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET brief='US founders with visible pain' WHERE id=?", (bid,))
     enable_ai(settings, bid)
@@ -118,7 +124,7 @@ def test_trial_send_and_search_limits(client, settings, monkeypatch):
     with connect(settings.db_path) as db:
         assert db.execute('SELECT status FROM runs WHERE id=?', (second,)).fetchone()[0] == 'skipped'
     html = client.get('/app').text
-    assert 'Trial limit reached. Your plan starts on 2099-01-10.' in html
+    assert f'Trial limit reached. Your plan starts on {starts}.' in html
     assert '>Find people</button>' not in html
     assert form(client, '/app', '/app/find-people').status_code == 403
 
@@ -155,7 +161,7 @@ def test_repeat_trial_is_blocked_by_email_and_customer_id(client, settings, monk
 def test_trial_ending_email_is_sent_once_in_the_24h_window(client, settings, monkeypatch):
     signup(client)
     bid = business(settings)['id']
-    ends = datetime(2026, 11, 6, 10, tzinfo=timezone.utc)
+    ends = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=3)
     assert deliver(client, settings, trial_event(bid, ends=ends.strftime('%Y-%m-%dT%H:%M:%SZ'))).status_code == 200
     sent = []
     monkeypatch.setattr(notify, 'system_email', lambda s, to, subject, body: sent.append((to, subject, body)) or True)

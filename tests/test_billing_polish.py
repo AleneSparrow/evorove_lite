@@ -1,5 +1,5 @@
 """Billing UI, execution authorization, local scheduling and dependency regressions."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from importlib.metadata import version
 from pathlib import Path
 
@@ -13,18 +13,23 @@ from test_pricing import activate
 
 
 @pytest.mark.parametrize('status,ends,access', [
-    ('cancelled', '2099-01-01T00:00:00+00:00', True),
+    ('cancelled', 'future', True),
     ('cancelled', '2020-01-01T00:00:00+00:00', False),
     ('cancelled', None, False), ('on_trial', None, True), ('active', None, True),
 ])
 def test_board_subscription_actions(client, settings, status, ends, access):
     signup(client)
+    if ends == 'future':
+        ends = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
     with connect(settings.db_path) as db:
         db.execute('UPDATE businesses SET subscription_status=?,subscription_ends_at=?', (status, ends))
     html = client.get('/app').text
     assert ('Start your subscription' in html) == (not access)
     assert ('/billing/checkout/' in html) == (not access)
-    assert ('Subscription ends 2099-01-01' in html) == (access and status == 'cancelled')
+    if access and status == 'cancelled':
+        assert f'Subscription ends {ends[:10]}' in html
+    else:
+        assert 'Subscription ends ' not in html
     assert ('<form method="post" action="/billing/portal"' in html) == (access and status == 'cancelled')
 
 
@@ -83,8 +88,8 @@ def test_direct_dependencies_pinned_and_lexbor_works():
 def test_cancelled_board_portal_form_posts_with_csrf(client, settings, monkeypatch):
     signup(client)
     with connect(settings.db_path) as db:
-        db.execute("UPDATE businesses SET subscription_status='cancelled',"
-                   "subscription_ends_at='2099-01-01T00:00:00+00:00'")
+        db.execute("UPDATE businesses SET subscription_status='cancelled',subscription_ends_at=?",
+                   ((datetime.now(timezone.utc) + timedelta(days=3)).isoformat(),))
     calls = []
     destination = 'https://store.lemonsqueezy.com/billing/stub'
     def portal(config, user):
