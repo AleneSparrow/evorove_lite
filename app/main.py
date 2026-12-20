@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, outreach, search, social, widget
+from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, outlook, outreach, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -511,7 +511,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       keywords=business_setup.stored_keywords(raw),
                       keyword_limits=(business_setup.KEYWORD_MIN, business_setup.KEYWORD_MAX, business_setup.MAX_KEYWORDS),
                       lead_max=business_setup.lead_limit_max(raw, s),
-                      mailbox=business_setup.mailbox_view(raw),
+                      mailbox=business_setup.mailbox_view(raw), outlook_configured=outlook.configured(s),
                       mailbox_error=business_setup.MAILBOX_MESSAGES.get(error_code or ''),
                       has_mailing_address=business_setup.has_mailing_address(raw),
                       ai_ready=keys.available(s, bid),
@@ -778,6 +778,46 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(gmail.disconnect, s, user['business_id'])
         return RedirectResponse('/app/settings?gmail=disconnected', status_code=303)
+
+    @app.post('/app/settings/outlook/connect')
+    async def outlook_connect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        url, state, verifier = outlook.connect_url(s, user['id'], user['business_id'])
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(outlook.STATE_COOKIE, state, max_age=600, httponly=True, secure=True, samesite='lax')
+        response.set_cookie(outlook.PKCE_COOKIE, verifier, max_age=600, httponly=True, secure=True, samesite='lax')
+        return response
+
+    @app.get('/app/settings/outlook/callback')
+    def outlook_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?outlook=error#your-mailbox', status_code=303)
+        try:
+            outlook.finish_connect(
+                s, user, request.query_params.get('code', ''),
+                request.query_params.get('state', ''),
+                request.cookies.get(outlook.STATE_COOKIE, ''),
+                request.cookies.get(outlook.PKCE_COOKIE, ''))
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+            return RedirectResponse('/app/settings?outlook=error#your-mailbox', status_code=303)
+        response = RedirectResponse('/app/settings?outlook=connected#your-mailbox', status_code=303)
+        response.delete_cookie(outlook.STATE_COOKIE)
+        response.delete_cookie(outlook.PKCE_COOKIE)
+        return response
+
+    @app.post('/app/settings/outlook/disconnect')
+    async def outlook_disconnect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(outlook.disconnect, s, user['business_id'])
+        return RedirectResponse('/app/settings?outlook=disconnected#your-mailbox', status_code=303)
 
     @app.post('/app/settings/ai-key')
     async def save_ai_key(request: Request):

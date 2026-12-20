@@ -15,7 +15,7 @@ import httpx
 from fastapi import HTTPException
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from . import notify
+from . import notify, outlook
 from .db import connect, now
 from .settings import decrypt_password, encrypt_password
 
@@ -54,10 +54,11 @@ def needs_reconnect(business):
 
 
 def mailbox_ready(business):
-    """True when this business may send: a live Gmail grant, or SMTP if Gmail is not in a broken state."""
-    if is_connected(business):
+    """True when this business may send: a live Gmail or Outlook grant, or SMTP if
+    neither OAuth mailbox is in a broken state."""
+    if is_connected(business) or outlook.is_connected(business):
         return True
-    if needs_reconnect(business):
+    if needs_reconnect(business) or outlook.needs_reconnect(business):
         return False
     return bool(business['smtp_host'] and business['smtp_user'] and business['smtp_password_enc'])
 
@@ -65,6 +66,8 @@ def mailbox_ready(business):
 def from_address(business):
     if is_connected(business) and (business['gmail_address'] or '').strip():
         return business['gmail_address'].strip()
+    if outlook.is_connected(business) and outlook.from_address(business):
+        return outlook.from_address(business)
     return (business['smtp_user'] or '').strip()
 
 

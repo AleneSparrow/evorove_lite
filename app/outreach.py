@@ -24,7 +24,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, calendar, gmail, guards, people_card
+from . import billing, calendar, gmail, guards, outlook, people_card
 from . import llm as llm_api
 from .db import ROOT, connect, now
 from .keys import available
@@ -506,6 +506,8 @@ def is_opt_out(text):
 def mailbox(settings, business, protocol):
     if protocol == 'gmail' or (protocol == 'smtp' and gmail.is_connected(business)):
         return {'kind': 'gmail', 'address': gmail.from_address(business)}
+    if protocol == 'outlook' or (protocol == 'smtp' and outlook.is_connected(business)):
+        return {'kind': 'outlook', 'address': outlook.from_address(business)}
     password = decrypt_password(settings, business[protocol + '_password_enc'])
     return {'host': business[protocol + '_host'], 'port': business[protocol + '_port'] or (587 if protocol == 'smtp' else 993),
             'user': business[protocol + '_user'], 'password': password, 'kind': protocol}
@@ -515,6 +517,10 @@ def default_send(settings, business):
     if gmail.is_connected(business):
         def send(target, message):
             return gmail.send_message(settings, business, message)
+        return send
+    if outlook.is_connected(business):
+        def send(target, message):
+            return outlook.send_message(settings, business, message)
         return send
     return smtp_send
 
@@ -605,6 +611,9 @@ def deliver(settings, business, person, subject, body, move, *, send, headers=No
         if isinstance(exc, gmail.GmailAuthError):
             event = 'smtp_error'
             gmail.mark_reconnect_needed(settings, business)
+        elif isinstance(exc, outlook.OutlookAuthError):
+            event = 'smtp_error'
+            outlook.mark_reconnect_needed(settings, business)
         elif isinstance(exc, smtplib.SMTPRecipientsRefused):
             event = 'bounce'
         elif isinstance(exc, mailbox_fault):
@@ -710,6 +719,13 @@ def write_gmail_cursor(settings, business_id, history_id, generation=None):
                    (str(history_id), business_id, generation) if generation is not None else (str(history_id), business_id))
 
 
+def write_outlook_cursor(settings, business_id, cursor, generation=None):
+    with connect(settings.db_path) as db:
+        db.execute('UPDATE businesses SET outlook_cursor=? WHERE id=?'
+                   + (' AND mailbox_generation=?' if generation is not None else ''),
+                   (str(cursor), business_id, generation) if generation is not None else (str(cursor), business_id))
+
+
 def match_person(db, business_id, message):
     """Threading first, sender address second. Never creates a person: cycle 1 owns that."""
     thread = [token for token in (message['in_reply_to'] + ' ' + message['references']).split() if token]
@@ -738,10 +754,11 @@ def poll_replies(business_id: str, *, settings=None, send=None, fetch=None, llm=
     if not row:
         raise ValueError('Unknown business')
     business = dict(row)
-    if gmail.needs_reconnect(business):
+    if gmail.needs_reconnect(business) or outlook.needs_reconnect(business):
         return 0
     use_gmail = gmail.is_connected(business)
-    if not use_gmail and not (business['imap_host'] and business['imap_user'] and business['imap_password_enc']):
+    use_outlook = not use_gmail and outlook.is_connected(business)
+    if not (use_gmail or use_outlook) and not (business['imap_host'] and business['imap_user'] and business['imap_password_enc']):
         return 0
     send = send or default_send(settings, business)
 
@@ -749,16 +766,26 @@ def poll_replies(business_id: str, *, settings=None, send=None, fetch=None, llm=
         items, newest = gmail.fetch_messages(settings, business, last_uid)
         return items, newest, None
 
-    fetch = fetch or (gmail_fetch if use_gmail else imap_fetch)
+    def outlook_fetch(target, last_cursor, last_uidvalidity=None):
+        items, newest = outlook.fetch_messages(settings, business, last_cursor)
+        return items, newest, None
+
+    fetch = fetch or (gmail_fetch if use_gmail else outlook_fetch if use_outlook else imap_fetch)
     last_uid, last_uidvalidity = business['imap_last_uid'], business['imap_uidvalidity']
     last_history = business['gmail_history_id']
+    last_outlook = business['outlook_cursor']
     try:
         if use_gmail:
             messages, newest, uidvalidity = fetch(mailbox(settings, business, 'gmail'), last_history, None)
+        elif use_outlook:
+            messages, newest, uidvalidity = fetch(mailbox(settings, business, 'outlook'), last_outlook, None)
         else:
             messages, newest, uidvalidity = fetch(mailbox(settings, business, 'imap'), last_uid, last_uidvalidity)
     except gmail.GmailAuthError:
         gmail.mark_reconnect_needed(settings, business)
+        return 0
+    except outlook.OutlookAuthError:
+        outlook.mark_reconnect_needed(settings, business)
         return 0
     cursor = last_uid if messages else newest
     own = gmail.from_address(business).lower()
@@ -774,6 +801,11 @@ def poll_replies(business_id: str, *, settings=None, send=None, fetch=None, llm=
     if use_gmail:
         if not failed and newest is not None and str(newest) != str(last_history or ''):
             write_gmail_cursor(settings, business_id, newest, business['mailbox_generation'])
+    elif use_outlook:
+        # On a failed message the cursor stays put; handle_reply's Message-ID check
+        # keeps the re-read from answering anything twice.
+        if not failed and newest and str(newest) != str(last_outlook or ''):
+            write_outlook_cursor(settings, business_id, newest, business['mailbox_generation'])
     elif cursor is not None and (cursor != last_uid or uidvalidity != last_uidvalidity):
         write_cursor(settings, business_id, cursor, uidvalidity, business['mailbox_generation'])
     answer_pending_replies(settings, business, send=send, llm=llm, now_utc=moment)

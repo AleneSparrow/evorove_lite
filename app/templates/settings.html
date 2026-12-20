@@ -63,6 +63,7 @@
 
 <fieldset class="setup-section mailbox" id="your-mailbox"><legend>Your mailbox</legend>
 {% if request.query_params.get('mailbox') == 'connected' %}<p role="status">Mailbox connected.</p>{% elif request.query_params.get('mailbox') == 'disconnected' %}<p role="status">Mailbox disconnected.</p>{% endif %}
+{% if request.query_params.get('outlook') == 'connected' %}<p role="status">Outlook connected.</p>{% elif request.query_params.get('outlook') == 'disconnected' %}<p role="status">Outlook disconnected.</p>{% elif request.query_params.get('outlook') == 'error' %}<p role="status">Outlook could not be connected. Try again.</p>{% endif %}
 {% if mailbox.kind in ('gmail', 'other', 'outlook') %}
 <p class="mailbox-line">Sending from <strong>{{ mailbox.address }}</strong> · Connected</p>
 <form method="post" action="{{ mailbox.disconnect }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Disconnect</button></form>
@@ -71,9 +72,15 @@
 <p class="mailbox-status mailbox-status-warn">Reconnect needed</p>
 <p class="field-hint">Google access was revoked or the token failed. Sending is paused until you connect again.</p>
 <form method="post" action="/app/settings/gmail/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Gmail</button></form>
+{% elif mailbox.kind == 'outlook_reconnect' %}
+<p class="mailbox-address">{{ mailbox.address }}</p>
+<p class="mailbox-status mailbox-status-warn">Reconnect needed</p>
+<p class="field-hint">Microsoft access was revoked or the token failed. Sending is paused until you connect again.</p>
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Outlook / Microsoft 365</button></form>{% endif %}
 {% else %}
 <div class="mailbox-connect">
 <form method="post" action="/app/settings/gmail/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Gmail</button></form>
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Connect Outlook / Microsoft 365</button></form>{% endif %}
 <details class="other-email"{% if mailbox_error %} open{% endif %}><summary>Other email</summary>
 {% if mailbox_error %}<p class="mailbox-error" role="alert">{{ mailbox_error }}</p>{% endif %}
 <form method="post" action="/app/settings/other-email" class="other-email-form"><input type="hidden" name="csrf" value="{{ csrf }}">

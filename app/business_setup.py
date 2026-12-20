@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import billing, gmail
+from . import billing, gmail, outlook
 from .db import connect
 from .settings import encrypt_password
 
@@ -204,8 +204,13 @@ def mailbox_view(business):
     if gmail.is_connected(business):
         return {'kind': 'gmail', 'address': business['gmail_address'],
                 'disconnect': '/app/settings/gmail/disconnect'}
+    if outlook.is_connected(business):
+        return {'kind': 'outlook', 'address': business['outlook_address'],
+                'disconnect': '/app/settings/outlook/disconnect'}
     if gmail.needs_reconnect(business):
         return {'kind': 'gmail_reconnect', 'address': business['gmail_address']}
+    if outlook.needs_reconnect(business):
+        return {'kind': 'outlook_reconnect', 'address': business['outlook_address']}
     if business['smtp_host'] and business['smtp_user'] and business['smtp_password_enc']:
         return {'kind': 'other', 'address': business['smtp_user'],
                 'disconnect': '/app/settings/other-email/disconnect'}
