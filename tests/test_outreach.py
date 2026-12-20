@@ -208,6 +208,23 @@ def test_a_pain_carrying_a_claim_is_never_quoted(settings):
     assert ('send_blocked', 'unsafe_pain') in log_events(settings)
 
 
+def test_no_welcome_email_and_no_pain_skips_the_first_letter(settings):
+    make_business(settings)  # no welcome_email set
+    make_person(settings, pain='')
+    smtp = FakeSmtp()
+    assert outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME) == 0
+    assert smtp.sent == []
+    assert ('send_blocked', 'first_letter_skipped_no_pain') in log_events(settings)
+
+
+def test_a_welcome_email_still_sends_with_no_pain(settings):
+    make_business(settings, welcome_email='Hi {first_name}, welcome to {company}.')
+    make_person(settings, pain='')
+    smtp = FakeSmtp()
+    assert outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME) == 1
+    assert 'Hi Dana, welcome to Reed Dental.' in smtp.bodies[0]
+
+
 def test_a_refused_recipient_is_suppressed_but_an_outage_is_not(settings):
     import smtplib
     make_business(settings)

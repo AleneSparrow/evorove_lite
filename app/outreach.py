@@ -684,7 +684,17 @@ def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=No
                           'base_url_required', 'daily_cap', 'trial_cap', 'ai_key_required', 'unknown_business'}:
                 break  # a business-wide block stops the run; quiet hours differ per recipient
             continue
-        letter = welcome_letter(business, person) or first_letter(business, person)
+        letter = welcome_letter(business, person)
+        if letter is None and not usable_pain(person['pain']):
+            # No owner-written welcome email and nothing concrete to open
+            # with: a generic "I wrote because of what your team is working
+            # on" first touch reads as spam, not outreach. Skip rather than
+            # send it.
+            with connect(settings.db_path) as db:
+                db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                           (business_id, person['id'], 'send_blocked', 'first_letter_skipped_no_pain', now()))
+            continue
+        letter = letter or first_letter(business, person)
         if not letter:
             with connect(settings.db_path) as db:
                 db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
