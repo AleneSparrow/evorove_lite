@@ -39,7 +39,6 @@
   var add = document.getElementById("add-keyword-button");
   var note = document.getElementById("keyword-note");
   var empty = box && box.querySelector(".chips-empty");
-  var niche = document.getElementById("niche-select");
   if (!box || !list || !hidden || !input || !add) return;
   var min = parseInt(box.dataset.min, 10) || 2;
   var max = parseInt(box.dataset.max, 10) || 60;
@@ -98,20 +97,4 @@
     say("Removed “" + word + "”. Save settings to keep the change.");
     input.focus();
   });
-  if (niche) {
-    var previous = niche.value;
-    niche.addEventListener("change", function () {
-      var option = niche.options[niche.selectedIndex];
-      var defaults = [];
-      try { defaults = JSON.parse(option.dataset.keywords || "[]"); } catch (e) { defaults = []; }
-      if (!niche.value || !defaults.length) { previous = niche.value; return; }
-      var current = words();
-      var replace = !current.length || window.confirm("Replace your keywords with the defaults for " + option.textContent.trim() + "?");
-      if (replace) {
-        render(defaults.slice(0, limit));
-        say("Keywords for " + option.textContent.trim() + ". Save settings to keep them.");
-      }
-      previous = niche.value;
-    });
-  }
 })();

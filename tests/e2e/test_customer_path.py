@@ -104,7 +104,7 @@ def test_customer_path(monkeypatch, tmp_path):
         # through "Other email" (host and port come from the address), then Agent: On.
         assert submit(
             client, '/app/settings', postal_address='12 Main Street, Austin, TX 78701',
-            sender_name='Ana at Acme', niche='web-design-agency', keywords='',
+            sender_name='Ana at Acme', niche='541511', keywords='website redesign\nonline store',
         ).status_code == 303
         assert submit(client, '/app/settings', '/app/settings/other-email',
                       email='sales@yahoo.com', app_password='mail-password').status_code == 303
@@ -117,7 +117,7 @@ def test_customer_path(monkeypatch, tmp_path):
                         'https://store.example/checkout/acme', bid))
             row = db.execute('SELECT * FROM businesses WHERE id=?', (bid,)).fetchone()
         assert row['outreach_paused'] == 0 and row['smtp_user'] == 'sales@yahoo.com'
-        assert row['niche'] == 'web-design-agency' and 'online store' in row['search_keywords']
+        assert row['niche'] == '541511' and 'online store' in row['search_keywords']
 
         candidates = [
             {'name': 'Alice Buyer', 'email': 'alice@example.com', 'company': 'Alice Co',

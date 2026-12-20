@@ -101,7 +101,7 @@ def test_leads_page_table_columns_and_cells(client, settings):
     signup(client)
     bid = business(settings)['id']
     with connect(settings.db_path) as db:
-        db.execute("UPDATE businesses SET niche='commercial-cleaning'")
+        db.execute("UPDATE businesses SET niche='561720'")  # Janitorial Services
     add_lead(settings, bid, company='Sparkle Office Care', website='https://www.sparkle.example/team',
              email='mike@sparkle.example', industry='Commercial Cleaning Service', minutes=3)
     add_lead(settings, bid, company='Only Name Inc', website='only.example', name='Ana Lee', role='',
@@ -123,7 +123,7 @@ def test_leads_page_table_columns_and_cells(client, settings):
                         'rel="noopener noreferrer">sparkle.example</a>')
     assert first[3] == 'Mike Brown, Owner' and first[4] == 'mike@sparkle.example'
     # Industry falls back to the business niche label.
-    assert rows[1][1] == 'Commercial cleaning'
+    assert rows[1][1] == 'Janitorial Services'
     assert rows[1][2] == '<a href="https://only.example" target="_blank" rel="noopener noreferrer">only.example</a>'
     assert rows[1][3] == 'Ana Lee' and rows[2][3] == 'Founder' and rows[3][3] == ''
     assert rows[2][2] == '' and 'javascript:' not in page

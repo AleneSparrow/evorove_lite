@@ -18,7 +18,7 @@ def pro_job(settings, **fields):
         db.execute(
             "UPDATE businesses SET plan='pro', subscription_status='active', "
             "niche=?, search_keywords=?, lead_limit=?, company_website=?",
-            (fields.get("niche", "commercial-cleaning"),
+            (fields.get("niche", "561720"),  # Janitorial Services
              json.dumps(fields.get("keywords", ["medical clinic", "property management"])),
              fields.get("lead_limit", 40),
              fields.get("website", "https://acme.example")),
@@ -42,8 +42,8 @@ def test_jobs_list_pro_businesses_with_keywords(client, settings):
     assert len(payload["jobs"]) == 1
     job = payload["jobs"][0]
     assert job["business_id"] == business(settings)["id"]
-    assert job["naics"] == "commercial-cleaning"
-    assert job["industry_title"] == "Commercial cleaning"
+    assert job["naics"] == "561720"
+    assert job["industry_title"] == "Janitorial Services"
     assert job["keywords"] == ["medical clinic", "property management"]
     assert job["lead_limit"] == 40
     assert job["exclude_domains"] == ["acme.example"]
