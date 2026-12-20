@@ -11,7 +11,7 @@ def test_landing_brand_and_steps(client):
     assert '<title>Evorove — Find. Close. Next.</title>' in html
     assert '<h1 class="ev-hero-h1">FIND.<br>CLOSE.<br>NEXT.</h1>' in html
     assert '<span>Find · close · next</span>' in html
-    assert 'An AI sales agent that writes the first email, handles the replies and sends your payment link. Every deal moves on one board.' in html
+    assert 'Pick your niche. Describe your company. Upload your materials. Evorove finds clients, reaches out, collects the details, prepares the quote — and brings you a client ready to pay.' in html
     for heading, text in [
         ('Find.', 'Bring your contacts and the reason to write. On Pro, Evorove also finds US companies with visible pain and keeps the evidence on the card.'),
         ('Close.', 'Evorove writes the first email, answers replies, works objections and sends your approved offer and payment link. A confirmed payment moves the deal to Done.'),
