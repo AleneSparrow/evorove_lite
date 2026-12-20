@@ -65,8 +65,7 @@ def test_legal_pages_describe_the_current_product(client):
     assert 'Resend (United States)' in privacy
     assert 'Cloudflare Email Routing' in privacy
     assert 'password resets' in privacy
-    assert 'do not include prospect names or email text' in privacy
-    assert 'latest search status' in privacy and 'error type' in privacy
+    assert 'daily summary' not in lowered_privacy
     assert 'The AI writes each outreach email on your behalf.' in privacy
     assert 'Google user data (Limited Use)' in privacy
     assert 'Google API Services User Data Policy' in privacy
@@ -77,13 +76,12 @@ def test_legal_pages_describe_the_current_product(client):
     assert 'Address: [operator address pending].' in dpa
     assert 'service provider' in dpa.lower()
     subprocessors = pages['/subprocessors']
-    for name in ('Lemon Squeezy', 'Anthropic', 'Cloudflare', 'R2', 'JustHost', 'Netherlands', 'Telegram', 'Resend'):
+    for name in ('Lemon Squeezy', 'Anthropic', 'Cloudflare', 'R2', 'JustHost', 'Netherlands', 'Resend'):
         assert name in subprocessors
     assert 'System email delivery: password resets and account notifications' in subprocessors
     assert 'Cloudflare Email Routing forwards incoming email addressed to support@evorove.com' in subprocessors
     assert 'none has been chosen' not in subprocessors
     assert 'not a subprocessor we appoint' in subprocessors
-    assert 'do not include prospect names or email text' in subprocessors.lower()
 
 
 def test_operator_identity_comes_from_settings(client, settings):

@@ -70,7 +70,7 @@ def test_migrations_and_health(client, settings):
     assert client.get('/health').json() == {
         'status': 'ok',
         'scheduler': {kind: {'last_success_at': None}
-                      for kind in ('search', 'send', 'poll', 'summary')},
+                      for kind in ('search', 'send', 'poll')},
         'stale': True,
     }
     migrate(settings.db_path)
@@ -483,5 +483,5 @@ def test_env_example_has_only_empty_values():
             'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'TRIAL_MAX_SENDS=',
             'TRIAL_MAX_SEARCH_RUNS=', 'GOOGLE_CLIENT_ID=', 'GOOGLE_CLIENT_SECRET=',
             'MS_CLIENT_ID=', 'MS_CLIENT_SECRET=', 'MODEL_PRICES_PATH='} <= set(entries)
-    assert len(entries) == 34
+    assert len(entries) == 32
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)

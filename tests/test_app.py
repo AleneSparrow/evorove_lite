@@ -306,47 +306,31 @@ def test_scheduler_due_times_dedup_and_failure(client, settings, monkeypatch):
     assert jobs.claim(bid, 'search', clock.replace(hour=0).isoformat()) is not None
 
 
-def test_daily_summary_and_telegram_failures(client, settings, monkeypatch):
+def test_failure_alert_logs_kind_and_error_type_only(client, settings):
     signup(client)
     bid = business(settings)['id']
-    pid = add_person(settings, bid)
+    try:
+        raise RuntimeError('SECRET-EXCEPTION-TEXT https://api.example/key=abc')
+    except RuntimeError as exc:
+        assert notify.failure_alert(settings, bid, 'search', type(exc).__name__) is True
+    assert notify.failure_alert(settings, None, 'scheduler', 'OperationalError') is True
     with connect(settings.db_path) as db:
-        db.execute("INSERT INTO messages(id,person_id,direction,body,move,created_at) VALUES ('offer',?,'out','Offer','offer',?)", (pid, now()))
-        db.execute("INSERT INTO messages(id,person_id,direction,body,created_at) VALUES ('reply',?,'in','Thanks',?)", (pid, now()))
-        db.execute("INSERT INTO runs(id,business_id,kind,started_at,status,found) VALUES ('search',?,'search',?,'ok',4)", (bid, now()))
-        db.execute("INSERT INTO payments(id,business_id,source,created_at) VALUES ('paid',?,'manual',?)", (bid, now()))
-    sent = []
-    monkeypatch.setattr(notify, 'telegram', lambda s, text: sent.append(text) or True)
-    assert notify.daily_summary(settings)
-    for part in ('Search ok, found 4', 'Letters: 1', 'Replies: 1', 'Offers: 1', 'Payments: 1', 'Errors: 0'):
-        assert part in sent[0]
+        rows = [tuple(row) for row in db.execute(
+            "SELECT business_id,detail FROM log WHERE event='job_failed' ORDER BY id")]
+        everything = str([tuple(row) for row in db.execute('SELECT * FROM log')])
+    assert rows == [(bid, 'search: RuntimeError'), (None, 'scheduler: OperationalError')]
+    assert 'SECRET-EXCEPTION-TEXT' not in everything and 'api.example' not in everything
 
 
-def test_summary_runs_at_nine_owner_time_and_once_per_day(client, settings, monkeypatch):
-    settings.values.update({'TELEGRAM_BOT_TOKEN': 'fake', 'TELEGRAM_CHAT_ID': 'fake'})
+def test_tick_never_dispatches_a_summary_job(client, settings, monkeypatch):
+    # The operator daily summary job is gone.
     jobs = scheduler.Scheduler(settings)
     dispatched = []
     monkeypatch.setattr(jobs, 'dispatch', lambda *args: dispatched.append(args))
-    client.portal.call(jobs.tick, datetime(2026, 11, 3, 1, 59, tzinfo=timezone.utc))
-    assert dispatched == []
-    client.portal.call(jobs.tick, datetime(2026, 11, 3, 2, 0, tzinfo=timezone.utc))
-    assert dispatched == [(None, 'summary', '2026-11-02T17:00:00+00:00')]
-    jobs = scheduler.Scheduler(settings)
-    run = jobs.claim(None, 'summary', dispatched[0][2])
-    monkeypatch.setattr(notify, 'daily_summary', lambda *args: True)
-    jobs.execute(run, None, 'summary')
-    assert jobs.claim(None, 'summary', dispatched[0][2]) is None
-
-
-def test_telegram_failure_does_not_expose_token(client, settings, monkeypatch):
-    settings.values.update({'TELEGRAM_BOT_TOKEN': 'SECRET-BOT', 'TELEGRAM_CHAT_ID': 'fake'})
-    def fail(*args, **kwargs):
-        raise RuntimeError('SECRET-BOT')
-    monkeypatch.setattr(notify.httpx, 'post', fail)
-    assert notify.telegram(settings, 'Summary') is False
-    with connect(settings.db_path) as db:
-        log = db.execute("SELECT detail FROM log WHERE event='telegram_failed'").fetchone()[0]
-    assert 'SECRET-BOT' not in log
+    for hour in (1, 2, 12, 23):
+        client.portal.call(jobs.tick, datetime(2026, 11, 3, hour, 0, tzinfo=timezone.utc))
+    assert all(args[1] != 'summary' for args in dispatched)
+    assert not hasattr(notify, 'daily_summary')
 
 
 def test_search_run_context_and_interval_claims(client, settings, monkeypatch):

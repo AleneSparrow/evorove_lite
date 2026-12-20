@@ -29,12 +29,10 @@ def test_each_required_variable(missing, capsys):
     assert 'MISSING ' + missing in capsys.readouterr().out
 
 
-@pytest.mark.parametrize('token,chat,ok', [('', '', True), ('synthetic-token', '', False),
-                                        ('', 'synthetic-chat', False), ('synthetic-token', 'synthetic-chat', True)])
-def test_optional_and_telegram_pair(token, chat, ok, capsys):
+def test_optional_variables_are_reported_not_failed(capsys):
     example = (checks.ROOT / '.env.example').read_text()
-    actual = required_values() + f'\nTELEGRAM_BOT_TOKEN={token}\nTELEGRAM_CHAT_ID={chat}'
-    assert checks.check_environment(example, actual) is ok
+    actual = required_values()
+    assert checks.check_environment(example, actual) is True
     output = capsys.readouterr().out
     for name in checks.env_values(example).keys() - checks.REQUIRED_ENV:
         if not checks.env_values(actual).get(name):
@@ -42,7 +40,7 @@ def test_optional_and_telegram_pair(token, chat, ok, capsys):
                 assert 'WARN ' + name + ' is empty' in output
             else:
                 assert 'INFO optional not set: ' + name in output
-    assert 'synthetic' not in output
+    assert 'FAIL' not in output
 
 
 def test_empty_operator_warns_and_does_not_fail(capsys):

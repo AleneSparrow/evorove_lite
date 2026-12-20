@@ -88,9 +88,7 @@ class Scheduler:
                     return
                 found, sent = outreach.poll_replies(business_id), 0
             else:
-                if not notify.daily_summary(self.settings):
-                    raise RuntimeError('Summary delivery failed')
-                found, sent = 0, 0
+                raise ValueError('Unknown job kind')
             with connect(self.settings.db_path) as db:
                 db.execute("UPDATE runs SET status='ok',found=?,sent=?,finished_at=? WHERE id=?", (found, sent, now(), run_id))
         except Exception as exc:
@@ -116,7 +114,6 @@ class Scheduler:
 
     async def tick(self, current=None):
         current = current or datetime.now(timezone.utc)
-        zone = self.settings.get('TIMEZONE_OWNER', 'Asia/Ho_Chi_Minh')
         with connect(self.settings.db_path) as db:
             businesses = [dict(row) for row in db.execute('SELECT * FROM businesses')]
         for business in businesses:
@@ -135,9 +132,6 @@ class Scheduler:
                     continue
                 bucket = current.replace(minute=current.minute // interval * interval, second=0, microsecond=0)
                 self.dispatch(bid, kind, bucket.isoformat())
-        local = current.astimezone(ZoneInfo(zone))
-        if local.hour >= 9 and self.settings.get('TELEGRAM_BOT_TOKEN') and self.settings.get('TELEGRAM_CHAT_ID'):
-            self.dispatch(None, 'summary', local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat())
 
     async def loop(self):
         while True:

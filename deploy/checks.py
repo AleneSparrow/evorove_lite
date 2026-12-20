@@ -67,11 +67,7 @@ def check_environment(example, actual):
                 print('WARN ' + name + ' is empty')
             else:
                 print('INFO optional not set: ' + name)
-    token = bool(values.get('TELEGRAM_BOT_TOKEN', '').strip())
-    chat = bool(values.get('TELEGRAM_CHAT_ID', '').strip())
-    if token != chat:
-        print('FAIL TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together')
-    return not missing and token == chat
+    return not missing
 
 
 def command(args):
