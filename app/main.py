@@ -360,6 +360,12 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         return render(request, 'columns.html', columns=board.columns(s, user['business_id']))
 
+    @app.get('/app/leads')
+    def leads_page(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        return render(request, 'leads.html', **board.leads_page(s, user['business_id'], request.query_params.get('page', 1)))
+
     @app.get('/app/search-status')
     def search_status(request: Request):
         s = request.app.state.settings

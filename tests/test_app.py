@@ -60,7 +60,7 @@ def test_board_person_timeline_and_tenant_isolation(client, settings):
     bid = business(settings)['id']
     pid = add_person(settings, bid)
     page = client.get('/app')
-    for title in ('Cold', 'In progress', 'Offer made', 'Done'):
+    for title in ('Leads', 'In progress', 'Offer made', 'Done'):
         assert title in page.text
     detail = client.get('/app/people/' + pid)
     assert 'The engine has not written yet.' in detail.text

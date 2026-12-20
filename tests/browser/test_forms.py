@@ -150,7 +150,7 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
               };
             }''')
             text = ' '.join(phone['titles'])
-            for name in ('Cold', 'In progress', 'Offer made', 'Done'):
+            for name in ('Leads', 'In progress', 'Offer made', 'Done'):
                 assert name in text
             assert phone['displays'] and all(value != 'none' for value in phone['displays'])
             assert max(phone['tops']) - min(phone['tops']) < 2

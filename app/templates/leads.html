@@ -1,0 +1,13 @@
+{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Leads · Evorove{% endblock %}{% block content %}
+<div class="page-heading leads-heading"><div><p class="eyebrow hot">Your sales board</p><h1>Leads <span class="leads-total">{{ total }}</span></h1></div><a class="button secondary" href="/app">&larr; Back to board</a></div>
+{% if not leads %}<p class="empty leads-empty">No leads yet.</p>
+{% else %}
+<div class="table-scroll leads-table">
+<table>
+<thead><tr><th scope="col">Company</th><th scope="col">Industry</th><th scope="col">Website</th><th scope="col">Contact person</th><th scope="col">Email</th></tr></thead>
+<tbody>{% for lead in leads %}<tr><td><a href="/app?person={{ lead.id|urlencode }}">{{ lead.company }}</a></td><td>{{ lead.industry }}</td><td>{% if lead.website_href %}<a href="{{ lead.website_href }}" target="_blank" rel="noopener noreferrer">{{ lead.website }}</a>{% endif %}</td><td>{{ lead.contact_person }}</td><td>{{ lead.email }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<nav class="pager" aria-label="Leads pages">{% if previous %}<a href="/app/leads?page={{ previous }}" rel="prev">Previous</a>{% else %}<span class="pager-off" aria-disabled="true">Previous</span>{% endif %}<span class="pager-where">Page {{ page }} of {{ pages }}</span>{% if next %}<a href="/app/leads?page={{ next }}" rel="next">Next</a>{% else %}<span class="pager-off" aria-disabled="true">Next</span>{% endif %}</nav>
+{% endif %}
+{% endblock %}

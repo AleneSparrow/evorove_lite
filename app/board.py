@@ -10,7 +10,11 @@ from itsdangerous import URLSafeSerializer, BadSignature
 from . import people_card, search
 from .db import connect, now
 
-STAGES = (('cold', 'Cold'), ('in_progress', 'In progress'), ('offer_made', 'Offer made'), ('done', 'Done'))
+# Stage 'cold' is shown to the owner as "Leads"; the stored value stays 'cold'.
+STAGES = (('cold', 'Leads'), ('in_progress', 'In progress'), ('offer_made', 'Offer made'), ('done', 'Done'))
+STAGE_LABELS = dict(STAGES)
+LEADS_ON_BOARD = 50
+LEADS_PER_PAGE = 100
 
 
 def business(settings, business_id):
@@ -25,16 +29,91 @@ def business(settings, business_id):
 def columns(settings, business_id):
     with connect(settings.db_path) as db:
         tz_name = _business_timezone(db, business_id)
-        rows = db.execute('SELECT * FROM people WHERE business_id=? ORDER BY updated_at DESC, id', (business_id,)).fetchall()
+        rows = db.execute("SELECT * FROM people WHERE business_id=? AND stage!='cold' ORDER BY updated_at DESC, id",
+                          (business_id,)).fetchall()
         booked = {}
         for item in db.execute(
                 "SELECT * FROM meetings WHERE business_id=? AND status='booked' AND starts_at IS NOT NULL "
                 'ORDER BY starts_at DESC, created_at DESC, id DESC', (business_id,)):
             booked.setdefault(item['person_id'], _public_meeting(item, tz_name))
-    return [{'stage': stage, 'title': title, 'people': [
-        {**dict(row), 'email': people_card.shown_email(row['email']), 'meeting': booked.get(row['id'])}
-        for row in rows if row['stage'] == stage
-    ]} for stage, title in STAGES]
+        lead_count = db.execute("SELECT count(*) FROM people WHERE business_id=? AND stage='cold'",
+                                (business_id,)).fetchone()[0]
+        leads = db.execute("SELECT id,company,website,email FROM people WHERE business_id=? AND stage='cold' "
+                           'ORDER BY created_at DESC, id DESC LIMIT ?', (business_id, LEADS_ON_BOARD)).fetchall()
+    result = []
+    for stage, title in STAGES:
+        if stage == 'cold':
+            # The Leads tab is a plain list of company names, newest first; the rest opens on /app/leads.
+            result.append({'stage': stage, 'title': title, 'count': lead_count,
+                           'more': max(0, lead_count - LEADS_ON_BOARD),
+                           'people': [{'id': row['id'], 'label': lead_label(row)} for row in leads]})
+            continue
+        people = [{**dict(row), 'email': people_card.shown_email(row['email']), 'meeting': booked.get(row['id'])}
+                  for row in rows if row['stage'] == stage]
+        result.append({'stage': stage, 'title': title, 'count': len(people), 'more': 0, 'people': people})
+    return result
+
+
+def site_domain(url):
+    """acme.com from https://www.acme.com/about -- what the owner reads as the website."""
+    text = (url or '').strip()
+    if not text:
+        return ''
+    host = urlparse(text if '://' in text else 'https://' + text).hostname or ''
+    return host[4:] if host.startswith('www.') else host
+
+
+def site_href(url):
+    """A safe link for a website: its own http(s) URL, or https:// + domain."""
+    text = (url or '').strip()
+    if not text:
+        return None
+    if urlparse(text).scheme in {'http', 'https'}:
+        return text if urlparse(text).hostname else None
+    domain = site_domain(text)
+    return 'https://' + domain if domain and '.' in domain and ' ' not in text else None
+
+
+def lead_label(row):
+    """Company, else the website's domain, else the email shown in the cabinet."""
+    return ((row['company'] or '').strip() or site_domain(row['website'])
+            or people_card.shown_email(row['email']) or '')
+
+
+def contact_person(row):
+    return ', '.join(part for part in ((row['name'] or '').strip(), (row['role'] or '').strip()) if part)
+
+
+def leads_page(settings, business_id, page=1):
+    """The full Leads tab: stage 'cold' only, newest first, LEADS_PER_PAGE rows a page."""
+    from . import business_setup
+    with connect(settings.db_path) as db:
+        total = db.execute("SELECT count(*) FROM people WHERE business_id=? AND stage='cold'",
+                           (business_id,)).fetchone()[0]
+        pages = max(1, -(-total // LEADS_PER_PAGE))
+        try:
+            page = int(page)
+        except (TypeError, ValueError):
+            page = 1
+        if not 1 <= page <= pages:
+            page = 1
+        rows = db.execute("SELECT * FROM people WHERE business_id=? AND stage='cold' "
+                          'ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
+                          (business_id, LEADS_PER_PAGE, (page - 1) * LEADS_PER_PAGE)).fetchall()
+        niche_row = db.execute('SELECT niche FROM businesses WHERE id=?', (business_id,)).fetchone()
+    chosen = business_setup.niche(niche_row['niche'] if niche_row else None)
+    fallback_industry = chosen['label'] if chosen else ''
+    leads = [{
+        'id': row['id'],
+        'company': lead_label(row),
+        'industry': (row['industry'] or '').strip() or fallback_industry,
+        'website': site_domain(row['website']),
+        'website_href': site_href(row['website']),
+        'contact_person': contact_person(row),
+        'email': people_card.shown_email(row['email']) or '',
+    } for row in rows]
+    return {'leads': leads, 'total': total, 'page': page, 'pages': pages,
+            'previous': page - 1 if page > 1 else None, 'next': page + 1 if page < pages else None}
 
 
 def _business_timezone(db, business_id):
@@ -93,6 +172,7 @@ def person(settings, business_id, person_id):
     result['meeting'] = meeting
     result['website_chat'] = result['source_url'] == 'website-chat'
     result['owner_supplied'] = result['source_url'] == 'owner'
+    result['stage_label'] = STAGE_LABELS.get(result['stage'], (result['stage'] or '').replace('_', ' '))
     result['email'] = people_card.shown_email(result.get('email'))
     for key in ('source_url', 'website'):
         if urlparse(result.get(key) or '').scheme not in {'http', 'https'}:
