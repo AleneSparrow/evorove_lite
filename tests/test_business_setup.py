@@ -44,6 +44,12 @@ WEB_DEV = '541511'  # Custom Computer Programming Services
 def test_naics_tree_and_search_require_login(client):
     assert client.get('/app/settings/naics/tree').status_code == 303
     assert client.get('/app/settings/naics/search', params={'q': 'janitorial'}).status_code == 303
+    assert client.get(f'/app/settings/naics/{JANITORIAL}/keywords').status_code == 303
+
+
+def test_naics_keyword_defaults_are_insufficient_data_until_the_parser_pushes_them(client):
+    signup(client)
+    assert client.get(f'/app/settings/naics/{JANITORIAL}/keywords').json() == {'keywords': None}
 
 
 def test_naics_tree_and_search_are_served_for_the_picker(client):

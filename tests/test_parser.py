@@ -162,3 +162,50 @@ def test_leads_land_on_the_leads_tab_and_duplicates_are_skipped(client, settings
     assert "Leads <span class=\"count\">1</span>" in page
     jobs = client.get("/internal/parser/jobs", headers=headers).json()["jobs"][0]
     assert "frontdesk@ridgeview.example" in jobs["exclude_emails"]
+
+
+# --- catalog push (stage 4) --------------------------------------------------------
+
+def test_catalog_push_requires_the_shared_key(client, settings):
+    signup(client)
+    assert client.post("/internal/parser/catalog", json={}).status_code == 503
+    settings.values["PARSER_SHARED_KEY"] = KEY
+    assert client.post("/internal/parser/catalog", json={}).status_code == 401
+    bad = {"Authorization": "Bearer nope"}
+    assert client.post("/internal/parser/catalog", headers=bad, json={}).status_code == 403
+
+
+def test_catalog_push_stores_keywords_and_hints_and_replaces_wholesale(client, settings):
+    signup(client)
+    headers = auth_settings(settings)
+    first = {
+        "naics": {
+            "561720": {"keywords": ["office cleaning", "janitorial services"],
+                       "seller_count": 12, "sufficient": True},
+            "541511": {"keywords": ["custom software"], "seller_count": 3, "sufficient": False},
+        },
+        "hints": [{"phrase": "office cleaning", "sites": 12}, {"phrase": "window washing", "sites": 4}],
+    }
+    response = client.post("/internal/parser/catalog", headers=headers, json=first)
+    assert response.status_code == 200 and response.json() == {"naics": 2, "hints": 2}
+    ready = client.get("/app/settings/naics/561720/keywords").json()
+    assert ready == {"keywords": ["office cleaning", "janitorial services"], "seller_count": 12}
+    not_ready = client.get("/app/settings/naics/541511/keywords").json()
+    assert not_ready == {"keywords": None}
+    unknown = client.get("/app/settings/naics/000000/keywords").json()
+    assert unknown == {"keywords": None}
+    hits = client.get("/app/settings/keyword-hints", params={"q": "office"}).json()
+    assert hits == [{"phrase": "office cleaning", "sites": 12}]
+    # A later push is a full replacement, not a merge.
+    second = {"naics": {}, "hints": [{"phrase": "window washing", "sites": 9}]}
+    client.post("/internal/parser/catalog", headers=headers, json=second)
+    assert client.get("/app/settings/naics/561720/keywords").json() == {"keywords": None}
+    assert client.get("/app/settings/keyword-hints", params={"q": "office"}).json() == []
+    assert client.get("/app/settings/keyword-hints", params={"q": "window"}).json() == \
+        [{"phrase": "window washing", "sites": 9}]
+
+
+def test_keyword_hints_require_login_and_empty_query_is_empty(client):
+    assert client.get("/app/settings/keyword-hints", params={"q": "x"}).status_code == 303
+    signup(client)
+    assert client.get("/app/settings/keyword-hints", params={"q": ""}).json() == []

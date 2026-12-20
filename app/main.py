@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, naics, outlook, outreach, parser, search, social, widget
+from . import auth, billing, board, business_setup, calendar, catalog, chat, contacts, gmail, keys, naics, outlook, outreach, parser, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -547,6 +547,21 @@ def create_app(settings=None, *, scheduler_enabled=True):
     def naics_search(request: Request, q: str = ''):
         auth.current_user(request.app.state.settings, request)
         return JSONResponse(naics.search(q))
+
+    @app.get('/app/settings/naics/{code}/keywords')
+    def naics_keyword_defaults(request: Request, code: str):
+        s = request.app.state.settings
+        auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            defaults = catalog.keywords_for(db, code)
+        return JSONResponse(defaults or {'keywords': None})
+
+    @app.get('/app/settings/keyword-hints')
+    def keyword_hints(request: Request, q: str = ''):
+        s = request.app.state.settings
+        auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            return JSONResponse(catalog.search_hints(db, q))
 
     @app.get('/app/settings/calendar/connect')
     def calendar_connect(request: Request):

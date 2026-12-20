@@ -312,6 +312,12 @@ legend{padding:0 8px;font-weight:600}
 .naics-leaf:hover{background:var(--inset);color:var(--text)}
 .naics-hit{display:flex;flex-direction:column;gap:1px}
 .naics-hit-path{font-size:12px;color:var(--muted)}
+.keyword-add-wrap{position:relative}
+.keyword-suggestions{position:absolute;z-index:15;top:calc(100% + 4px);left:0;right:0;margin:0;padding:6px;list-style:none;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:0 12px 32px rgba(0,0,0,.18)}
+.keyword-suggestions li{margin:0}
+.keyword-suggestions button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:12px;padding:6px 8px;border:0;border-radius:6px;background:transparent;color:var(--text);font:inherit;text-align:left}
+.keyword-suggestions button:hover{background:var(--inset);color:var(--text)}
+.keyword-suggestion-count{flex:none;font-size:12px;color:var(--muted)}
 .mailbox-connect{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin:16px 0 4px}
 .mailbox .mailbox-connect form{margin:0}
 details.other-email{padding:0;border:0}

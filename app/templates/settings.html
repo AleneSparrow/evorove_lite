@@ -56,11 +56,14 @@
 <div class="keywords" id="keywords" data-min="{{ keyword_limits[0] }}" data-max="{{ keyword_limits[1] }}" data-limit="{{ keyword_limits[2] }}">
 <p class="keywords-label" id="keywords-label">Search keywords</p>
 <ul class="chips" id="keyword-chips" aria-labelledby="keywords-label">{% for word in keywords %}<li class="chip"><span>{{ word }}</span><button type="button" class="chip-remove" data-keyword="{{ word }}" aria-label="Remove {{ word }}">×</button></li>{% endfor %}</ul>
-<p class="field-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose a niche or add your own.</p>
+<p class="field-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose an industry or add your own.</p>
 <input type="hidden" id="keywords-value" name="keywords" form="business-form" value="{{ keywords|join('\n') }}">
 <noscript><label>Search keywords, one per line<textarea name="keywords_text" form="business-form" rows="6">{{ keywords|join('\n') }}</textarea></label></noscript>
 <label for="add-keyword">Add keyword</label>
-<div class="keyword-add"><input id="add-keyword" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done"><button type="submit" id="add-keyword-button" class="secondary" form="business-form">Add</button></div>
+<div class="keyword-add-wrap">
+<div class="keyword-add"><input id="add-keyword" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done" placeholder="Type a keyword and press Enter" role="combobox" aria-expanded="false" aria-controls="keyword-suggestions" aria-autocomplete="list"><button type="submit" id="add-keyword-button" class="secondary" form="business-form">Add</button></div>
+<ul class="keyword-suggestions" id="keyword-suggestions" hidden></ul>
+</div>
 <p class="field-hint" id="keyword-note" role="status">Up to {{ keyword_limits[2] }} keywords, {{ keyword_limits[0] }}–{{ keyword_limits[1] }} characters each.</p>
 </div>
 <label for="lead-limit">Leads to find and process</label>

@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
-from . import billing, business_setup
+from . import billing, business_setup, catalog
 from .db import connect, now
 
 router = APIRouter(prefix="/internal/parser", tags=["parser"])
@@ -142,3 +142,15 @@ def ingest_leads(payload: dict, request: Request, authorization: str | None = He
             except sqlite3.IntegrityError:
                 skipped += 1
     return {"accepted": accepted, "skipped": skipped}
+
+
+@router.post("/catalog")
+def push_catalog(payload: dict, request: Request, authorization: str | None = Header(default=None)):
+    """The parser's periodic push of its current per-NAICS keyword catalog
+    and site-phrase hint dictionary (stage 4). Outbound only from the
+    parser's side -- this cabinet never calls back into the parser."""
+    _auth(request, authorization)
+    settings = request.app.state.settings
+    with connect(settings.db_path) as db:
+        counts = catalog.store(db, payload)
+    return counts
