@@ -105,30 +105,57 @@ def test_owner_can_confirm_manual_payment(client, settings, monkeypatch):
                           (f'manual:{bid}:{pid}',)).fetchone()[0] == 1
 
 
-def test_settings_page_shows_mailbox_hints(client):
+def test_settings_page_has_business_setup_without_removed_fields(client):
     signup(client)
     page = client.get('/app/settings').text
+    block = page.split('id="business-setup"')[1].split('class="widget-form"')[0]
+    order = [block.index(text) for text in ('Niche and search', 'Your mailbox', 'Welcome email',
+                                            'Company contacts', '>Save settings</button>')]
+    assert order == sorted(order)
     assert page.count('Connect Gmail</button>') == 1
-    assert 'Other email provider' in page
-    assert 'No servers, ports, or passwords to type.' in page
-    assert 'Google Workspace: SMTP smtp.gmail.com' not in page
-    assert 'AI key' in page
-    assert 'Anthropic API key' in page
-    assert '/app/anthropic/keys' in page
-    assert 'New mailboxes start slow: 10 emails on day one, +5 each day, up to your daily limit. This protects your sender reputation.' in page
-    assert 'While paused, nothing is sent and replies are not answered.' in page
-    assert 'deliverab' not in page.lower()
+    assert '<summary>Other email</summary>' in page and 'How to get an app password' in page
+    assert 'Connect Outlook' not in page and 'coming soon' not in page.lower()
+    for removed in ('name="offer_text"', 'name="payment_link"', 'name="brief"', 'name="smtp_host"',
+                    'name="smtp_port"', 'name="smtp_user"', 'name="smtp_password"', 'name="imap_host"',
+                    'name="imap_port"', 'name="daily_cap"', 'name="quiet_start"', 'name="quiet_end"',
+                    'name="outreach_paused"', 'Other email provider', 'App Password for Google Workspace',
+                    'Search brief', 'Offer text', 'Payment link', 'Daily cap', 'Quiet hours'):
+        assert removed not in page, removed
+    # The rest of Settings is still there.
+    for kept in ('AI key', 'Anthropic API key', '/app/anthropic/keys', 'Chat on your website',
+                 'Calendar', 'id="account"'):
+        assert kept in page
+    assert 'Mailing address (required)' in page
+    assert 'Required by US law (CAN-SPAM) in every commercial email.' in page
 
 
-def test_settings_validation_and_no_password_echo(client, settings):
+def test_settings_validation_keeps_removed_values(client, settings):
     signup(client)
-    fields = {'postal_address': '12 Main Street, Austin TX', 'daily_cap': '20', 'quiet_start': '20:00', 'quiet_end': '08:00', 'outreach_paused': 'on'}
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET offer_text='Keep offer',payment_link='https://pay.example/x',brief='Keep brief',"
+                   "smtp_host='smtp.example.com',smtp_user='me@example.com',daily_cap=33,quiet_start='21:00',"
+                   "quiet_end='07:30',outreach_paused=0")
+    fields = {'postal_address': '12 Main Street, Austin TX', 'sender_name': 'Ana', 'keywords': ''}
     assert form(client, '/app/settings', **fields).status_code == 303
-    assert business(settings)['outreach_paused'] == 1
-    for patch in ({'postal_address': 'short'}, {'daily_cap': '0'}, {'quiet_start': '25:00'}, {'payment_link': 'javascript:alert(1)'}, {'smtp_port': '65536'}):
-        assert form(client, '/app/settings', **(fields | patch)).status_code == 400
-    page = client.get('/app/settings')
-    assert 'type="password" name="smtp_password" autocomplete="new-password" value=""' in page.text
+    saved = business(settings)
+    assert (saved['offer_text'], saved['payment_link'], saved['brief'], saved['smtp_host'], saved['smtp_user'],
+            saved['daily_cap'], saved['quiet_start'], saved['quiet_end'], saved['outreach_paused']) == (
+        'Keep offer', 'https://pay.example/x', 'Keep brief', 'smtp.example.com', 'me@example.com', 33, '21:00',
+        '07:30', 0)
+    assert saved['sender_name'] == 'Ana'
+    # Stray old fields in a crafted post change nothing.
+    assert form(client, '/app/settings', **(fields | {'offer_text': 'X', 'daily_cap': '1', 'outreach_paused': 'on',
+                                                      'smtp_host': 'evil.example'})).status_code == 303
+    again = business(settings)
+    assert (again['offer_text'], again['daily_cap'], again['outreach_paused'], again['smtp_host']) == (
+        'Keep offer', 33, 0, 'smtp.example.com')
+    for patch in ({'postal_address': 'short'}, {'niche': 'not-a-niche'}, {'company_email': 'nope'},
+                  {'company_phone': 'call me'}, {'company_website': 'javascript:alert(1)'},
+                  {'welcome_email': 'x' * 3001}):
+        assert form(client, '/app/settings', **(fields | patch)).status_code == 400, patch
+    # An empty mailing address saves; the agent just cannot be switched on.
+    assert form(client, '/app/settings', **(fields | {'postal_address': ''})).status_code == 303
+    assert business(settings)['postal_address'] == ''
 
 
 def test_find_people_runs_in_background_and_surfaces_failure(client, settings, monkeypatch):
@@ -218,7 +245,7 @@ def test_board_hero_action_hints_at_settings_when_there_is_no_brief(client, sett
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',brief=''")
     page = client.get('/app').text
     assert '>Find people</button>' not in page
-    assert 'Describe who you sell to' in page and 'href="/app/settings"' in page
+    assert 'Choose your niche and keywords' in page and 'href="/app/settings"' in page
     assert 'Metrics</a>' not in page.split('class="toolbar"')[1].split('</div>')[0]
 
 
@@ -424,13 +451,14 @@ def test_background_overlap_and_success_counts(client, settings, monkeypatch):
 
 
 def test_password_save_fails_closed_without_cipher(client, settings, monkeypatch):
+    from app import business_setup
     signup(client)
     def unavailable(*args):
         raise HTTPException(503, 'Mailbox password encryption is not installed')
-    monkeypatch.setattr(board, 'encrypt_password', unavailable)
-    fields = {'postal_address': '12 Main Street, Austin TX', 'daily_cap': '20',
-              'quiet_start': '20:00', 'quiet_end': '08:00', 'smtp_password': 'NEVER-SAVE-PLAINTEXT'}
-    response = form(client, '/app/settings', **fields)
+    monkeypatch.setattr(business_setup, 'encrypt_password', unavailable)
+    monkeypatch.setattr(business_setup, 'check_smtp', lambda *args: pytest.fail('network before encryption'))
+    response = form(client, '/app/settings', '/app/settings/other-email',
+                    email='me@yahoo.com', app_password='NEVER-SAVE-PLAINTEXT')
     assert response.status_code == 503
     assert 'NEVER-SAVE-PLAINTEXT' not in response.text
     assert business(settings)['smtp_password_enc'] is None
@@ -453,29 +481,27 @@ def test_mailbox_cipher_roundtrip_nonce_and_integrity(settings):
         decrypt_password(settings, tampered)
 
 
-def test_mailbox_passwords_encrypted_preserved_and_not_echoed(client, settings):
+def test_mailbox_passwords_encrypted_preserved_and_not_echoed(client, settings, monkeypatch):
+    from app import business_setup
     from app.settings import decrypt_password
     signup(client)
-    fields = {'postal_address': '12 Main Street, Austin TX', 'daily_cap': '20',
-              'quiet_start': '20:00', 'quiet_end': '08:00', 'outreach_paused': 'on',
-              'smtp_password': 'SMTP-PRIVATE-PASSWORD', 'imap_password': 'IMAP-PRIVATE-PASSWORD'}
-    assert form(client, '/app/settings', **fields).status_code == 303
+    monkeypatch.setattr(business_setup, 'check_smtp', lambda *args: None)
+    monkeypatch.setattr(business_setup, 'check_imap', lambda *args: None)
+    secret = 'APP-PRIVATE-PASSWORD'
+    assert form(client, '/app/settings', '/app/settings/other-email',
+                email='me@yahoo.com', app_password=secret).status_code == 303
     saved = business(settings)
     for protocol in ('smtp', 'imap'):
         ciphertext = saved[protocol + '_password_enc']
-        assert ciphertext and fields[protocol + '_password'] not in ciphertext
-        assert decrypt_password(settings, ciphertext) == fields[protocol + '_password']
+        assert ciphertext and secret not in ciphertext
+        assert decrypt_password(settings, ciphertext) == secret
         page = client.get('/app/settings').text
-        assert ciphertext not in page and fields[protocol + '_password'] not in page
-    # Empty fields keep both existing ciphertexts; updating one leaves the other intact.
-    assert form(client, '/app/settings', **(fields | {'smtp_password': '', 'imap_password': ''})).status_code == 303
+        assert ciphertext not in page and secret not in page
+    # Saving the Business setup form never touches the mailbox secrets.
+    assert form(client, '/app/settings', postal_address='12 Main Street, Austin TX').status_code == 303
     kept = business(settings)
     assert kept['smtp_password_enc'] == saved['smtp_password_enc']
     assert kept['imap_password_enc'] == saved['imap_password_enc']
-    assert form(client, '/app/settings', **(fields | {'smtp_password': 'REPLACEMENT', 'imap_password': ''})).status_code == 303
-    replaced = business(settings)
-    assert decrypt_password(settings, replaced['smtp_password_enc']) == 'REPLACEMENT'
-    assert replaced['imap_password_enc'] == saved['imap_password_enc']
     with connect(settings.db_path) as db:
         logs = str([tuple(row) for row in db.execute('SELECT * FROM log')])
     assert 'SMTP-PRIVATE-PASSWORD' not in logs and 'IMAP-PRIVATE-PASSWORD' not in logs

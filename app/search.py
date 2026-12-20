@@ -251,9 +251,11 @@ def _role_from_pages(pages, name):
 
 
 def materials_for(business):
+    from .board import search_text
     rows = []
-    if (business["brief"] or "").strip():
-        rows.append(("brief", business["brief"].strip()))
+    text = search_text(business)  # legacy brief, or "<niche>: keywords" from Business setup
+    if text:
+        rows.append(("brief", text))
     if (business["offer_text"] or "").strip():
         rows.append(("offer_text", business["offer_text"].strip()))
     return rows

@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, calendar, chat, contacts, gmail, keys, outreach, search, social, widget
+from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, outreach, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -305,7 +305,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s),
                       trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
                       trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
-                      ai_ready=keys.available(s, bid),
+                      ai_ready=keys.available(s, bid), search_ready=bool(board.search_text(business)),
                       person=board.person(s, bid, selected) if selected else None)
 
     @app.get('/app/people/{person_id}')
@@ -377,8 +377,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
             raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
         if not keys.available(s, user['business_id']):
             raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
-        if not business['brief']:
-            raise HTTPException(400, 'Add a search brief in Settings first')
+        if not board.search_text(business):
+            raise HTTPException(400, 'Choose your niche and keywords in Settings first')
         request.app.state.scheduler.dispatch(user['business_id'], 'search')
         if request.headers.get('hx-request') == 'true':
             return render(request, 'search_status.html', last=board.last_search(s, user['business_id']))
@@ -416,8 +416,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
             raise HTTPException(403, billing.trial_limit_text(billing.trial_view(business, s)['plan_starts']))
         if not keys.available(s, bid):
             raise HTTPException(400, 'Add your Anthropic API key in Settings to start')
-        if not business['brief']:
-            raise HTTPException(400, 'Add a search brief in Settings first')
+        if not board.search_text(business):
+            raise HTTPException(400, 'Choose your niche and keywords in Settings first')
         current = request.app.state.search_previews.get(bid)
         if not current or current.get('status') != 'running':
             if not billing.consume_trial_search(s, business):
@@ -502,9 +502,19 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         bid = user['business_id']
         with connect(s.db_path) as db:
-            extra = calendar.settings_view(db, calendar.load_business(db, bid), s)
+            raw = calendar.load_business(db, bid)
+            extra = calendar.settings_view(db, raw, s)
         key = widget.ensure_key(s, bid)
+        error_code = request.query_params.get('mailbox_error')
         return render(request, 'settings.html', **extra,
+                      niches=business_setup.niches(),
+                      keywords=business_setup.stored_keywords(raw),
+                      keyword_limits=(business_setup.KEYWORD_MIN, business_setup.KEYWORD_MAX, business_setup.MAX_KEYWORDS),
+                      lead_max=business_setup.lead_limit_max(raw, s),
+                      mailbox=business_setup.mailbox_view(raw),
+                      mailbox_error=business_setup.MAILBOX_MESSAGES.get(error_code or ''),
+                      has_mailing_address=business_setup.has_mailing_address(raw),
+                      ai_ready=keys.available(s, bid),
                       sign_in_methods=auth.sign_in_methods(s, user['id']),
                       ai_key=keys.public_view(s, bid), ai_usage=keys.month_usage(s, bid),
                       platform_ai=keys.uses_platform(s, bid),
@@ -666,6 +676,58 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(board.save_settings, s, user['business_id'], fields)
         return RedirectResponse('/app/settings?saved=1', status_code=303)
+
+    @app.post('/app/settings/agent')
+    async def agent_switch(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if fields.get('agent') not in {'on', 'off'}:
+            raise HTTPException(400, 'Choose On or Off')
+        await run_in_threadpool(business_setup.set_agent, s, user['business_id'], fields['agent'] == 'on')
+        return RedirectResponse('/app/settings?agent=' + fields['agent'], status_code=303)
+
+    @app.post('/app/settings/other-email')
+    async def other_email_connect(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        try:
+            await run_in_threadpool(business_setup.connect_other, s, user['business_id'],
+                                    fields.get('email', ''), fields.get('app_password', ''))
+        except business_setup.MailboxError as exc:
+            return RedirectResponse('/app/settings?mailbox_error=' + exc.code + '#your-mailbox', status_code=303)
+        return RedirectResponse('/app/settings?mailbox=connected#your-mailbox', status_code=303)
+
+    @app.post('/app/settings/other-email/disconnect')
+    async def other_email_disconnect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(business_setup.disconnect_other, s, user['business_id'])
+        return RedirectResponse('/app/settings?mailbox=disconnected#your-mailbox', status_code=303)
+
+    @app.post('/app/settings/welcome-draft')
+    async def welcome_draft(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        if not keys.available(s, bid):
+            raise HTTPException(400, 'Add your Anthropic API key in Settings')
+        text = (fields.get('welcome_email') or '')[:business_setup.WELCOME_MAX]
+        try:
+            words = business_setup.parse_keywords(fields.get('keywords', ''))
+        except HTTPException:
+            words = []
+        try:
+            draft = await run_in_threadpool(business_setup.draft_welcome, bid, text, fields.get('niche', ''), words)
+            note = 'Draft ready. Review it, then Save settings.'
+        except Exception as exc:
+            log_redacted("Welcome draft failed: %s", exc)
+            draft, note = text, "Couldn't write a draft right now. Try again in a minute."
+        # The draft replaces the textarea only. It is saved when the owner clicks Save settings.
+        return render(request, 'welcome_box.html', welcome_text=draft, welcome_note=note, ai_ready=True)
 
     @app.post('/app/settings/sign-in/{provider}/unlink')
     async def unlink_sign_in(request: Request, provider: str):

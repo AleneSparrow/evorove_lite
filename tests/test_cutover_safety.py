@@ -3,7 +3,7 @@ from datetime import timedelta
 
 import pytest
 
-from app import board, outreach
+from app import business_setup, outreach
 from app.db import connect, now
 from app.settings import encrypt_password
 from scripts import import_from_railway as importer
@@ -43,21 +43,30 @@ def test_import_cursor_opt_in_and_cap(keep, capsys):
     assert ('imap_cursor_kept=1' if keep else 'imap_cursor_reset=1') in capsys.readouterr().out
 
 
-@pytest.mark.parametrize('changed', ['imap_host', 'imap_user', 'smtp_host', 'smtp_user', None])
-def test_save_settings_resets_only_changed_mailbox(settings, changed):
-    original = make_business(settings, imap_last_uid=100, imap_uidvalidity=42,
-                             mailbox_first_sent_at=DAYTIME.isoformat())
-    fields = {key: str(value) if value is not None else '' for key, value in original.items()}
-    if changed:
-        fields[changed] = 'other.example' if changed.endswith('host') else 'other@example.test'
-    board.save_settings(settings, 'biz-1', fields)
+YAHOO = {'smtp_host': 'smtp.mail.yahoo.com', 'smtp_port': 587, 'smtp_user': 'sales@yahoo.com',
+         'imap_host': 'imap.mail.yahoo.com', 'imap_port': 993, 'imap_user': 'sales@yahoo.com'}
+
+
+@pytest.fixture
+def mail_check_ok(monkeypatch):
+    monkeypatch.setattr(business_setup, 'check_smtp', lambda *args: None)
+    monkeypatch.setattr(business_setup, 'check_imap', lambda *args: None)
+
+
+@pytest.mark.parametrize('address,reset', [('sales@yahoo.com', False), ('SALES@yahoo.com', False),
+                                           ('other@yahoo.com', True), ('sales@icloud.com', True)])
+def test_other_email_resets_only_a_changed_mailbox(settings, mail_check_ok, address, reset):
+    # The old SMTP/IMAP form's rule, now on "Other email": a new app password for the same
+    # mailbox keeps the read cursor and the warmup; a different mailbox starts over.
+    make_business(settings, **YAHOO, imap_last_uid=100, imap_uidvalidity=42,
+                  mailbox_first_sent_at=DAYTIME.isoformat())
+    business_setup.connect_other(settings, 'biz-1', address, 'new-app-password')
     with connect(settings.db_path) as db:
         row = db.execute('SELECT * FROM businesses').fetchone()
-        imap_changed = changed in ('imap_host', 'imap_user')
-        assert row['imap_last_uid'] == (None if imap_changed else 100)
-        assert row['imap_uidvalidity'] == (None if imap_changed else 42)
-        assert row['mailbox_first_sent_at'] == (None if changed else DAYTIME.isoformat())
-        assert row['mailbox_generation'] == int(changed is not None)
+    assert row['imap_last_uid'] == (None if reset else 100)
+    assert row['imap_uidvalidity'] == (None if reset else 42)
+    assert row['mailbox_first_sent_at'] == (None if reset else DAYTIME.isoformat())
+    assert row['mailbox_generation'] == int(reset)
 
 
 @pytest.mark.parametrize('live_kind', ['runs', 'messages'])
@@ -125,7 +134,7 @@ def test_actual_warmup_limit_and_failure_does_not_start_clock(settings):
     assert len(smtp.sent) == 25
 
 
-def test_reset_warmup_restarts_ten_send_allowance(settings):
+def test_reset_warmup_restarts_ten_send_allowance(settings, mail_check_ok):
     original = make_business(settings, daily_cap=100)
     person = make_person(settings)
     smtp = FakeSmtp()
@@ -133,9 +142,7 @@ def test_reset_warmup_restarts_ten_send_allowance(settings):
         current = dict(db.execute('SELECT * FROM businesses').fetchone())
     for _ in range(10):
         assert outreach.deliver(settings, current, person, 'Subject', 'Body', 'greet', send=smtp, now_utc=DAYTIME)
-    fields = {key: str(value) if value is not None else '' for key, value in original.items()}
-    fields['smtp_user'] = 'new@example.test'
-    board.save_settings(settings, 'biz-1', fields)
+    business_setup.connect_other(settings, 'biz-1', 'new@yahoo.com', 'app-password')
     with connect(settings.db_path) as db:
         current = dict(db.execute('SELECT * FROM businesses').fetchone())
     for _ in range(11):
@@ -171,11 +178,9 @@ def test_suppressions_only_cli_reads_stop_lists_and_no_profiles(settings, monkey
         assert db.execute("SELECT count(*) FROM suppressions WHERE email='delta@example.test'").fetchone()[0] == 1
 
 
-def test_stale_poll_cannot_restore_old_mailbox_cursor(settings):
-    original = make_business(settings, imap_last_uid=99, imap_uidvalidity=3)
-    fields = {key: str(value) if value is not None else '' for key, value in original.items()}
-    fields['imap_host'] = 'new.example.test'
-    board.save_settings(settings, 'biz-1', fields)
+def test_stale_poll_cannot_restore_old_mailbox_cursor(settings, mail_check_ok):
+    make_business(settings, imap_last_uid=99, imap_uidvalidity=3)
+    business_setup.connect_other(settings, 'biz-1', 'sales@zoho.com', 'app-password')
     outreach.write_cursor(settings, 'biz-1', 100, 3, generation=0)
     assert outreach.read_cursor(settings, 'biz-1') is None
 

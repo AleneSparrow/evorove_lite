@@ -55,7 +55,10 @@ def test_customer_path(monkeypatch, tmp_path):
         def starttls(self, context):
             return None
         def login(self, user, password):
-            assert (user, password) == ('sales@example.com', 'mail-password')
+            assert (self.host, self.port) == ('smtp.mail.yahoo.com', 587)
+            assert (user, password) == ('sales@yahoo.com', 'mail-password')
+        def quit(self):
+            return None
         def send_message(self, message):
             sent.append(message)
 
@@ -64,7 +67,8 @@ def test_customer_path(monkeypatch, tmp_path):
         def __init__(self, host, port, **kwargs):
             self.host, self.port = host, port
         def login(self, user, password):
-            assert (user, password) == ('sales@example.com', 'mail-password')
+            assert (self.host, self.port) == ('imap.mail.yahoo.com', 993)
+            assert (user, password) == ('sales@yahoo.com', 'mail-password')
         def select(self, mailbox, readonly=False):
             assert mailbox == 'INBOX' and readonly is True
             return 'OK', []
@@ -96,15 +100,24 @@ def test_customer_path(monkeypatch, tmp_path):
         assert webhook(client, settings, activation).status_code == 200
         from app.keys import store
         store(settings, bid, 'sk-ant-test-xxxx')
+        # Business setup: niche + keywords instead of a brief, the owner's own mailbox
+        # through "Other email" (host and port come from the address), then Agent: On.
         assert submit(
             client, '/app/settings', postal_address='12 Main Street, Austin, TX 78701',
-            offer_text='Acme installs a documented lead follow-up workflow.',
-            payment_link='https://store.example/checkout/acme', sender_name='Ana at Acme',
-            smtp_host='smtp.example.com', smtp_port='587', smtp_user='sales@example.com',
-            smtp_password='mail-password', imap_host='imap.example.com', imap_port='993',
-            imap_user='sales@example.com', imap_password='mail-password', daily_cap='20',
-            quiet_start='00:00', quiet_end='00:00', brief='US B2B service founders',
+            sender_name='Ana at Acme', niche='web-design-agency', keywords='',
         ).status_code == 303
+        assert submit(client, '/app/settings', '/app/settings/other-email',
+                      email='sales@yahoo.com', app_password='mail-password').status_code == 303
+        assert submit(client, '/app/settings', '/app/settings/agent', agent='on').status_code == 303
+        # Offer text, payment link and quiet hours are no longer on the settings form; the
+        # stored values still drive the offer move and the guards.
+        with connect(settings.db_path) as db:
+            db.execute("UPDATE businesses SET offer_text=?,payment_link=?,quiet_start='00:00',quiet_end='00:00' WHERE id=?",
+                       ('Acme installs a documented lead follow-up workflow.',
+                        'https://store.example/checkout/acme', bid))
+            row = db.execute('SELECT * FROM businesses WHERE id=?', (bid,)).fetchone()
+        assert row['outreach_paused'] == 0 and row['smtp_user'] == 'sales@yahoo.com'
+        assert row['niche'] == 'web-design-agency' and 'online store' in row['search_keywords']
 
         candidates = [
             {'name': 'Alice Buyer', 'email': 'alice@example.com', 'company': 'Alice Co',
@@ -164,7 +177,7 @@ def test_customer_path(monkeypatch, tmp_path):
                           (2, 'Confirmed. Please send the offer and payment details.')):
             reply = EmailMessage()
             reply['From'] = 'Alice Buyer <alice@example.com>'
-            reply['To'] = 'sales@example.com'
+            reply['To'] = 'sales@yahoo.com'
             reply['Subject'] = 'Re: ' + str(first['Subject'])
             reply['Message-ID'] = f'<reply-{uid}@example.com>'
             reply['In-Reply-To'] = str(first['Message-ID'])

@@ -1,0 +1,6 @@
+<div id="welcome-box" class="welcome-box">
+<label for="welcome-email">Welcome email</label>
+<textarea id="welcome-email" name="welcome_email" form="business-form" rows="10" maxlength="3000" aria-describedby="welcome-hint">{{ welcome_text }}</textarea>
+<p class="field-hint" id="welcome-hint">Evorove sends this as the first email to each lead. You can use {first_name} and {company}.</p>
+{% if welcome_note %}<p class="field-hint welcome-note" role="status">{{ welcome_note }}</p>{% endif %}
+</div>

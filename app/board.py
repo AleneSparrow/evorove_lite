@@ -1,6 +1,5 @@
 """Tenant-scoped board queries and owner configuration."""
 import json
-import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
@@ -10,7 +9,6 @@ from itsdangerous import URLSafeSerializer, BadSignature
 
 from . import people_card, search
 from .db import connect, now
-from .settings import encrypt_password
 
 STAGES = (('cold', 'Cold'), ('in_progress', 'In progress'), ('offer_made', 'Offer made'), ('done', 'Done'))
 
@@ -141,26 +139,34 @@ def funnel_summary(funnel_json):
     return checked, reason
 
 
+def search_text(business):
+    """What search reads as the owner's brief. A legacy brief wins; otherwise the niche
+    and keywords from Business setup stand in for it: "<niche label>: kw1, kw2, ..."."""
+    from . import business_setup
+    row = dict(business)
+    brief = (row.get('brief') or '').strip()
+    if brief:
+        return brief
+    words = business_setup.stored_keywords(row)
+    if not words:
+        return ''
+    chosen = business_setup.niche(row.get('niche'))
+    return (chosen['label'] + ': ' if chosen else '') + ', '.join(words)
+
+
 def save_settings(settings, business_id, fields):
-    values = {key: fields.get(key, '').strip() for key in (
-        'offer_text', 'payment_link', 'postal_address', 'sender_name', 'smtp_host', 'smtp_user',
-        'imap_host', 'imap_user', 'quiet_start', 'quiet_end', 'brief')}
-    if not 10 <= len(values['postal_address']) <= 1000:
-        raise HTTPException(400, 'Postal address must contain 10–1000 characters')
-    if values['payment_link'] and (urlparse(values['payment_link']).scheme != 'https' or not urlparse(values['payment_link']).hostname):
-        raise HTTPException(400, 'Payment link must be an HTTPS URL')
-    for key in ('quiet_start', 'quiet_end'):
-        if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', values[key]):
-            raise HTTPException(400, 'Quiet hours must use HH:MM')
-    try:
-        values['daily_cap'] = int(fields.get('daily_cap', '20'))
-        values['smtp_port'] = int(fields.get('smtp_port') or '587')
-        values['imap_port'] = int(fields.get('imap_port') or '993')
-        if not 1 <= values['daily_cap'] <= 1000 or not all(1 <= values[key] <= 65535 for key in ('smtp_port', 'imap_port')):
-            raise ValueError()
-    except ValueError:
-        raise HTTPException(400, 'Invalid daily cap or mail port') from None
-    values['outreach_paused'] = int(fields.get('outreach_paused') == 'on')
+    """Business setup and the website widget post to the same URL from separate forms.
+    Each part is saved only when its form sent it, so one never blanks the other.
+    Offer text, payment link, brief, SMTP/IMAP, daily cap, quiet hours and the pause
+    flag are no longer on this form; their stored values are left exactly as they are."""
+    from . import business_setup
+    values = {}
+    with connect(settings.db_path) as db:
+        current = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
+    if not current:
+        raise HTTPException(404, 'Business not found')
+    if 'postal_address' in fields:
+        values.update(business_setup.form_values(settings, current, fields))
     if 'widget_sites' in fields:
         from . import widget
         values['widget_sites'] = widget.sites_text(fields.get('widget_sites', ''))
@@ -168,20 +174,9 @@ def save_settings(settings, business_id, fields):
         values['widget_notify'] = int(fields.get('widget_notify') == 'on')
         values['widget_chat_link'] = int(fields.get('widget_chat_link') == 'on')
         values['widget_accent'] = widget.accent_value(fields.get('widget_accent'))
-    for protocol in ('smtp', 'imap'):
-        password = fields.get(protocol + '_password', '')
-        if password:
-            values[protocol + '_password_enc'] = encrypt_password(settings, password)
+    if not values:
+        return
     with connect(settings.db_path) as db:
-        db.execute('BEGIN IMMEDIATE')
-        previous = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
-        if previous:
-            def changed(key):
-                return (previous[key] or '').strip() != values[key]
-            if any(changed(key) for key in ('imap_host', 'imap_user')):
-                values.update(imap_last_uid=None, imap_uidvalidity=None)
-            if any(changed(key) for key in ('smtp_host', 'smtp_user', 'imap_host', 'imap_user')):
-                values.update(mailbox_first_sent_at=None, mailbox_generation=previous['mailbox_generation'] + 1)
         db.execute('UPDATE businesses SET ' + ','.join(key + '=?' for key in values) + ' WHERE id=?', (*values.values(), business_id))
 
 

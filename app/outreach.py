@@ -206,6 +206,26 @@ def usable_person_name(value):
     return words[0]
 
 
+def first_subject(business, person):
+    first_name = usable_person_name(person['name'])
+    company = (business['name'] or 'our team').strip()
+    return (('A note for ' + first_name) if first_name else ('A note from ' + company))[:SUBJECT_MAX]
+
+
+def welcome_letter(business, person):
+    """The owner's own welcome email, when they wrote one. Returns (subject, body)
+    without the footer, or None to fall back to first_letter. {first_name} becomes the
+    lead's first name or "there"; {company} becomes the lead's company, or nothing."""
+    template = (business.get('welcome_email') or '').replace('\r\n', '\n').strip()
+    if not template:
+        return None
+    body = (template.replace('{first_name}', usable_person_name(person.get('name')) or 'there')
+            .replace('{company}', ' '.join((person.get('company') or '').split())))
+    # An empty {company} must not leave a double space behind.
+    body = '\n'.join(re.sub(r'[ \t]{2,}', ' ', line).rstrip() for line in body.split('\n')).strip()
+    return first_subject(business, person), body
+
+
 def first_letter(business, person):
     """Pain first, then touch. Returns (subject, body) without the footer."""
     first_name = usable_person_name(person['name'])
@@ -219,11 +239,10 @@ def first_letter(business, person):
     body = '\n\n'.join([greeting, opening, about,
                         'Is that worth a quick look on your side?',
                         (business['sender_name'] or company).strip()])
-    subject = ('A note for ' + first_name) if first_name else ('A note from ' + company)
     ok, _ = validate(opening + '\n' + about, GREET, '')
     if not ok:
         return None  # a pain or segment carrying a claim or a link is never quoted
-    return subject[:SUBJECT_MAX], body
+    return first_subject(business, person), body
 
 
 # --- policy and validation --------------------------------------------------
@@ -656,7 +675,7 @@ def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=No
                           'base_url_required', 'daily_cap', 'trial_cap', 'ai_key_required', 'unknown_business'}:
                 break  # a business-wide block stops the run; quiet hours differ per recipient
             continue
-        letter = first_letter(business, person)
+        letter = welcome_letter(business, person) or first_letter(business, person)
         if not letter:
             with connect(settings.db_path) as db:
                 db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
