@@ -2,7 +2,7 @@
 
 Один процесс FastAPI, SQLite WAL, серверные Jinja-шаблоны. Python **3.12**.
 Реализованы каркас, авторизация, Lemon Squeezy, доска, настройки, публичный сайт,
-отписка, Telegram-сводка и встроенный планировщик.
+отписка и встроенный планировщик.
 Поиск и рассылка реализованы: Claude ищет людей с проверяемыми источниками,
 первые письма и IMAP-ответы проходят через guards и политику продаж.
 
@@ -58,9 +58,9 @@ webhook и checkout проверяются в тестах с фиктивным
   `LEMONSQUEEZY_STORE_ID`, `LEMONSQUEEZY_VARIANT_STARTER`,
   `LEMONSQUEEZY_VARIANT_PRO`, `BILLING_TEST_MODE_ALLOWED_EMAILS` (список через запятую).
   Для проверки используйте test API key и ID тестовых вариантов.
-- Уведомления: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`,
-  `TIMEZONE_OWNER=Asia/Ho_Chi_Minh` (это значение по умолчанию). Пустые Telegram-поля
-  отключают доставку и ежедневную задачу сводки; тесты перехватывают Telegram.
+- Часовой пояс владельца: `TIMEZONE_OWNER=Asia/Ho_Chi_Minh` (это значение по умолчанию).
+  По нему считаются сутки для дневного лимита первых писем и планового поиска.
+  Сбои фоновых задач записываются в таблицу `log` (`job_failed`).
 - Календарь: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (отдельный OAuth, не вход в Evorove).
   Как включить API и пройти sensitive-scope verification — `deploy/README.md`.
 - Поиск и LLM: `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `DAILY_TOKEN_BUDGET`,
@@ -126,7 +126,7 @@ make lint
 ## Планировщик и Tunnel
 
 Один asyncio-цикл работает внутри uvicorn: поиск для активного Pro в 13:00 UTC, первые письма каждые
-15 минут вне тихих часов, почта каждые 5 минут (Gmail history или IMAP), сводка в 09:00 TIMEZONE_OWNER.
+15 минут вне тихих часов, почта каждые 5 минут (Gmail history или IMAP).
 После позднего старта дневные задачи догоняются один раз. Автоматические задания
 применяются к бизнесам с outreach_paused=0 и доступом по billing.entitled:
 статус active, on_trial (пока trial_ends_at в будущем или не задан), либо cancelled
