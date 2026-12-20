@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, outlook, outreach, search, social, widget
+from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, outlook, outreach, parser, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -112,8 +112,13 @@ def create_app(settings=None, *, scheduler_enabled=True):
         response = templates.TemplateResponse(request=request, name=template, context={"code": status}, status_code=status)
         return apply_security_headers(response)
 
+    def parser_error(status, detail):
+        return apply_security_headers(JSONResponse({"detail": detail}, status_code=status))
+
     @app.exception_handler(StarletteHTTPException)
     async def http_errors(request: Request, exc: StarletteHTTPException):
+        if request.url.path.startswith("/internal/parser"):
+            return parser_error(exc.status_code, exc.detail)
         if exc.status_code == 404:
             return error_page(request, 404)
         if exc.status_code == 500:
@@ -124,6 +129,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
     @app.exception_handler(Exception)
     async def unhandled_error(request: Request, exc: Exception):
         log_redacted("Unhandled %s", exc)
+        if request.url.path.startswith("/internal/parser"):
+            return parser_error(500, "Parser ingest failed")
         return error_page(request, 500)
 
     @app.middleware("http")
@@ -921,6 +928,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         name = "chat_messages.html" if request.headers.get("hx-request") == "true" else "chat.html"
         return templates.TemplateResponse(request=request, name=name, context=view, status_code=status)
 
+    app.include_router(parser.router)
     return app
 
 

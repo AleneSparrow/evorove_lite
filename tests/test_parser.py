@@ -1,0 +1,89 @@
+"""Contabo parser posts leads here; the board Leads tab reads people stage=cold."""
+import json
+
+from app.db import connect
+from test_core import client, settings, signup, business  # noqa: F401
+
+
+KEY = "parser-test-key-not-for-production"
+
+
+def auth_settings(settings):
+    settings.values["PARSER_SHARED_KEY"] = KEY
+    return {"Authorization": "Bearer " + KEY}
+
+
+def pro_job(settings, **fields):
+    with connect(settings.db_path) as db:
+        db.execute(
+            "UPDATE businesses SET plan='pro', subscription_status='active', "
+            "niche=?, search_keywords=?, lead_limit=?, company_website=?",
+            (fields.get("niche", "commercial-cleaning"),
+             json.dumps(fields.get("keywords", ["medical clinic", "property management"])),
+             fields.get("lead_limit", 40),
+             fields.get("website", "https://acme.example")),
+        )
+
+
+def test_jobs_require_the_shared_key(client, settings):
+    signup(client)
+    pro_job(settings)
+    assert client.get("/internal/parser/jobs").status_code == 503
+    settings.values["PARSER_SHARED_KEY"] = KEY
+    assert client.get("/internal/parser/jobs").status_code == 401
+    assert client.get("/internal/parser/jobs", headers={"Authorization": "Bearer nope"}).status_code == 403
+
+
+def test_jobs_list_pro_businesses_with_keywords(client, settings):
+    signup(client)
+    pro_job(settings)
+    headers = auth_settings(settings)
+    payload = client.get("/internal/parser/jobs", headers=headers).json()
+    assert len(payload["jobs"]) == 1
+    job = payload["jobs"][0]
+    assert job["business_id"] == business(settings)["id"]
+    assert job["naics"] == "commercial-cleaning"
+    assert job["industry_title"] == "Commercial cleaning"
+    assert job["keywords"] == ["medical clinic", "property management"]
+    assert job["lead_limit"] == 40
+    assert job["exclude_domains"] == ["acme.example"]
+    assert job["exclude_emails"] == []
+
+
+def test_jobs_skip_when_no_keywords_or_zero_limit(client, settings):
+    signup(client)
+    pro_job(settings, keywords=[], lead_limit=40)
+    headers = auth_settings(settings)
+    assert client.get("/internal/parser/jobs", headers=headers).json() == {"jobs": []}
+    pro_job(settings, keywords=["office cleaning"], lead_limit=None)
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET lead_limit=NULL")
+    assert client.get("/internal/parser/jobs", headers=headers).json() == {"jobs": []}
+
+
+def test_leads_land_on_the_leads_tab_and_duplicates_are_skipped(client, settings):
+    signup(client)
+    pro_job(settings)
+    headers = auth_settings(settings)
+    bid = business(settings)["id"]
+    body = {
+        "business_id": bid,
+        "leads": [
+            {"company": "Ridgeview Clinic", "industry": "Family medicine",
+             "website": "https://ridgeview.example", "contact_name": "Maya Chen",
+             "contact_role": "Director", "email": "frontdesk@ridgeview.example",
+             "us_state": "TX", "pain": "Family clinic in Austin.",
+             "evidence_quote": "frontdesk@ridgeview.example",
+             "source_url": "https://ridgeview.example/contact"},
+            {"company": "No Mail Inc", "email": ""},
+        ],
+    }
+    first = client.post("/internal/parser/leads", headers=headers, json=body)
+    assert first.status_code == 200 and first.json() == {"accepted": 1, "skipped": 1}
+    again = client.post("/internal/parser/leads", headers=headers, json=body)
+    assert again.json() == {"accepted": 0, "skipped": 2}
+    page = client.get("/app").text
+    assert "Ridgeview Clinic" in page
+    assert "Leads <span class=\"count\">1</span>" in page
+    jobs = client.get("/internal/parser/jobs", headers=headers).json()["jobs"][0]
+    assert "frontdesk@ridgeview.example" in jobs["exclude_emails"]
