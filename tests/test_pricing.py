@@ -85,7 +85,7 @@ def test_csv_report_validation_dedup_and_suppression(client, settings):
     response = upload(client, text.encode('utf-8'))
     assert response.status_code == 200
     # A note is no longer required: the empty-note row is added too, not skipped.
-    for value in ('Added: 2', 'Skipped: 3', 'Duplicate email','Suppressed email','Invalid email'):
+    for value in ('Added: 2', 'Skipped: 3', 'Already in your contacts','Suppressed email','Invalid email'):
         assert value in response.text
     with connect(settings.db_path) as db:
         row = db.execute("SELECT company,pain FROM people WHERE email='alice@example.com'").fetchone()
