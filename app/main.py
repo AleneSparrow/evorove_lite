@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, gmail, keys, naics, outlook, outreach, parser, search, social, widget
+from . import auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -313,7 +313,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
                       trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
                       ai_ready=keys.available(s, bid), search_ready=bool(board.search_text(business)),
-                      person=board.person(s, bid, selected) if selected else None)
+                      person=board.person(s, bid, selected) if selected else None,
+                      unread_count=messages_view.unread_count(s, bid))
 
     @app.get('/app/people/{person_id}')
     def person_detail(request: Request, person_id: str):
@@ -343,6 +344,23 @@ def create_app(settings=None, *, scheduler_enabled=True):
                        (str(secrets.token_urlsafe(18)), user['business_id'], person_id,
                         f"manual:{user['business_id']}:{person_id}", now()))
         return render(request, 'person.html', person=board.person(s, user['business_id'], person_id))
+
+    @app.get('/app/messages')
+    def messages_list(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        query = request.query_params.get('q', '')
+        return render(request, 'messages_list.html', dialogues=messages_view.dialogues(s, bid, query),
+                      query=query, unread_count=messages_view.unread_count(s, bid))
+
+    @app.get('/app/messages/{person_id}')
+    def messages_thread(request: Request, person_id: str):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        view = messages_view.thread(s, bid, person_id)
+        return render(request, 'messages_thread.html', **view, unread_count=messages_view.unread_count(s, bid))
 
     @app.get('/app/metrics')
     def metrics_page(request: Request):

@@ -1,0 +1,22 @@
+{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Messages · Evorove{% endblock %}{% block content %}
+<div class="narrow">
+<p class="eyebrow">Every reply, in one place.</p>
+<h1>Messages</h1>
+<form method="get" action="/app/messages" class="message-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Company or contact" maxlength="200"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/messages">Clear</a>{% endif %}</form>
+{% if dialogues %}
+<ul class="dialogue-list">
+{% for item in dialogues %}
+<li class="dialogue-row{% if item.unread %} unread{% endif %}"><a href="/app/messages/{{ item.id|urlencode }}">
+<strong>{{ item.company }}</strong>{% if item.contact %}<span class="dialogue-contact"> · {{ item.contact }}</span>{% endif %}
+{% if item.unread %}<span class="badge-new">New reply</span>{% endif %}
+<p class="dialogue-preview">{{ item.preview }}</p>
+<time>{{ item.last_at }}</time>
+</a></li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="empty">{% if query %}No conversations match "{{ query }}".{% else %}No conversations yet.{% endif %}</p>
+{% endif %}
+<a href="/app">Back to board</a>
+</div>
+{% endblock %}

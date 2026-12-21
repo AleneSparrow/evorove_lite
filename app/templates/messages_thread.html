@@ -1,0 +1,21 @@
+{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}{{ person.company }} · Messages · Evorove{% endblock %}{% block content %}
+<div class="narrow">
+<p class="eyebrow">Conversation</p>
+<h1>{{ person.company }}</h1>
+<p class="muted">{{ person.name or person.email }}{% if person.email and person.name %} · {{ person.email }}{% endif %}</p>
+{% if mailbox_url %}<a class="button secondary" href="{{ mailbox_url }}" target="_blank" rel="noopener noreferrer">Open in mailbox ↗</a>
+{% else %}<p class="field-hint">Connected over IMAP/SMTP — check that mailbox directly to see this thread there.</p>{% endif %}
+<section class="chat-thread">
+{% for message in messages %}
+<article class="message {{ message.direction }}">
+{% if message.subject and loop.first %}<p class="message-subject">{{ message.subject }}</p>{% endif %}
+<p class="message-body">{{ message.body }}</p>
+<time>{{ message.created_at }}</time>
+</article>
+{% else %}
+<p class="empty">No messages yet.</p>
+{% endfor %}
+</section>
+<a href="/app/messages">Back to messages</a>
+</div>
+{% endblock %}
