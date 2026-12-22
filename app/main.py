@@ -1212,6 +1212,65 @@ def create_app(settings=None, *, scheduler_enabled=True):
         await run_in_threadpool(outlook.disconnect, s, user['business_id'])
         return RedirectResponse('/app/settings?outlook=disconnected#your-mailbox', status_code=303)
 
+    @app.post('/app/settings/outlook-calendar/connect')
+    async def outlook_calendar_connect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import outlook_calendar
+        url, state, verifier = outlook_calendar.connect_url(s, user['id'], user['business_id'])
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(outlook_calendar.STATE_COOKIE, state, max_age=600, httponly=True, secure=True, samesite='lax')
+        response.set_cookie(outlook_calendar.PKCE_COOKIE, verifier, max_age=600, httponly=True, secure=True, samesite='lax')
+        return response
+
+    @app.get('/app/settings/outlook-calendar/callback')
+    def outlook_calendar_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import outlook_calendar
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        try:
+            outlook_calendar.finish_connect(
+                s, user, request.query_params.get('code', ''),
+                request.query_params.get('state', ''),
+                request.cookies.get(outlook_calendar.STATE_COOKIE, ''),
+                request.cookies.get(outlook_calendar.PKCE_COOKIE, ''))
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+            return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        response = RedirectResponse('/app/settings?calendar=connected', status_code=303)
+        response.delete_cookie(outlook_calendar.STATE_COOKIE)
+        response.delete_cookie(outlook_calendar.PKCE_COOKIE)
+        return response
+
+    @app.post('/app/settings/apple-calendar/connect')
+    async def apple_calendar_connect(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import apple_calendar
+        try:
+            await run_in_threadpool(apple_calendar.connect_account, s, user['business_id'],
+                                     fields.get('apple_id', ''), fields.get('app_password', ''))
+        except HTTPException:
+            return RedirectResponse('/app/settings?calendar=error', status_code=303)
+        return RedirectResponse('/app/settings?calendar=connected', status_code=303)
+
+    @app.post('/app/settings/calendly/connect')
+    async def calendly_connect(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import calendly
+        try:
+            await run_in_threadpool(calendly.connect_account, s, user['business_id'], fields.get('token', ''))
+        except HTTPException:
+            return RedirectResponse('/app/settings?calendar=error', status_code=303)
+        return RedirectResponse('/app/settings?calendar=connected', status_code=303)
+
     @app.get('/faq')
     @app.get('/terms')
     @app.get('/privacy')

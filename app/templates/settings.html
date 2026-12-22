@@ -1,5 +1,5 @@
 {% extends 'app_frame.html' %}{% block title %}Settings{% endblock %}{% block content %}
-<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Settings</h1><span class="mut">Set this up once. The agent uses it to find leads and write to them.</span></div></div>
+<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Settings</h1><span class="mut">Set this up once. The agent uses it to find leads and write to them.</span></div>{% include 'cabinet_avatar.html' %}</div>
 
 {% if request.query_params.get('saved') %}<p role="status">Settings saved.</p>{% endif %}
 {% if request.query_params.get('agent') == 'on' %}<p role="status">Agent is on.</p>{% elif request.query_params.get('agent') == 'off' %}<p role="status">Agent is off.</p>{% endif %}
@@ -26,12 +26,11 @@
 <div class="cabinet-sec-head"><h2>Your company</h2><p>Shown at the bottom of every email the agent sends.</p></div>
 <div class="cabinet-two">
 <label class="cabinet-fld">Company name<input class="cabinet-inp" name="name" form="business-form" maxlength="200" value="{{ business.name or '' }}"></label>
-<label class="cabinet-fld">Sender name<input class="cabinet-inp" name="sender_name" form="business-form" maxlength="120" value="{{ business.sender_name or '' }}" aria-describedby="sender-hint"></label>
+<label class="cabinet-fld">Sender name<input class="cabinet-inp" name="sender_name" form="business-form" maxlength="120" value="{{ business.sender_name or '' }}"></label>
 <label class="cabinet-fld">Website<input class="cabinet-inp" type="text" name="company_website" form="business-form" maxlength="500" inputmode="url" autocomplete="url" placeholder="https://" value="{{ business.company_website or '' }}"></label>
 <label class="cabinet-fld">Phone<input class="cabinet-inp" type="tel" name="company_phone" form="business-form" maxlength="40" autocomplete="tel" value="{{ business.company_phone or '' }}"></label>
 </div>
-<span class="cabinet-hint" id="sender-hint">How you sign your emails.</span>
-<label class="cabinet-fld" for="mailing-address">Mailing address<textarea class="cabinet-inp" id="mailing-address" name="postal_address" form="business-form" rows="2" minlength="10" maxlength="1000" aria-describedby="postal-hint">{{ business.postal_address or '' }}</textarea></label>
+<label class="cabinet-fld" for="mailing-address">Mailing address<input class="cabinet-inp" type="text" id="mailing-address" name="postal_address" form="business-form" minlength="10" maxlength="1000" aria-describedby="postal-hint" value="{{ business.postal_address or '' }}"></label>
 <span class="cabinet-hint" id="postal-hint">US law requires it in every email. A PO box works.</span>
 </section>
 
@@ -82,29 +81,48 @@
 {% elif mailbox.kind == 'outlook_reconnect' %}<p class="cabinet-hint">{{ mailbox.address }} &mdash; Microsoft access was revoked or the token failed. Sending is paused until you connect again.</p>
 {% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Outlook / Microsoft 365</button></form>{% endif %}
 {% else %}
-<div class="cabinet-providers">
-<form method="post" action="/app/settings/gmail/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span></button></form>
-{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>{% endif %}
-<a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/yahoo.svg" alt="" width="30" height="30"></span><span>Yahoo</span></a>
-<a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/icloud.svg" alt="" width="30" height="30"></span><span>iCloud</span></a>
-<a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/zoho.svg" alt="" width="30" height="30"></span><span>Zoho</span></a>
-<a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/other-mail.svg" alt="" width="28" height="28"></span><span>Other</span></a>
-</div>
-<div id="other-email-form">
 {% if mailbox_error %}<p class="cabinet-hint" role="alert">{{ mailbox_error }}</p>{% endif %}
-<form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="cabinet-providers">
+{% if google_configured %}<form method="post" action="/app/settings/gmail/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/yahoo.svg" alt="" width="30" height="30"></span><span>Yahoo</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_smtp_host" value="smtp.mail.yahoo.com"><input type="hidden" name="other_smtp_port" value="587"><input type="hidden" name="other_imap_host" value="imap.mail.yahoo.com"><input type="hidden" name="other_imap_port" value="993">
 <label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
 <label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
-<details class="u-grid-span"><summary class="cabinet-hint">Unrecognized address? Set the mail server yourself (for "Other")</summary>
-<div class="cabinet-two u-mt10">
-<label class="cabinet-fld">SMTP host<input class="cabinet-inp" name="other_smtp_host" autocomplete="off"></label>
-<label class="cabinet-fld">SMTP port<input class="cabinet-inp" type="number" name="other_smtp_port" placeholder="587" autocomplete="off"></label>
-<label class="cabinet-fld">IMAP host<input class="cabinet-inp" name="other_imap_host" autocomplete="off"></label>
-<label class="cabinet-fld">IMAP port<input class="cabinet-inp" type="number" name="other_imap_port" placeholder="993" autocomplete="off"></label>
-</div></details>
 <button type="submit" class="u-grid-span">Connect</button>
 </form>
-<p class="cabinet-hint">Where to get an app password: Yahoo &mdash; Settings &rarr; Security &rarr; App passwords. iCloud &mdash; Settings &rarr; Security &rarr; App passwords. Zoho &mdash; Settings &rarr; Security &rarr; App passwords.</p>
+<span class="cabinet-hint">Where to get an app password: Yahoo &mdash; Settings &rarr; Security &rarr; App passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/icloud.svg" alt="" width="30" height="30"></span><span>iCloud</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_smtp_host" value="smtp.mail.me.com"><input type="hidden" name="other_smtp_port" value="587"><input type="hidden" name="other_imap_host" value="imap.mail.me.com"><input type="hidden" name="other_imap_port" value="993">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: iCloud &mdash; Settings &rarr; Security &rarr; App passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/zoho.svg" alt="" width="30" height="30"></span><span>Zoho</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_smtp_host" value="smtp.zoho.com"><input type="hidden" name="other_smtp_port" value="587"><input type="hidden" name="other_imap_host" value="imap.zoho.com"><input type="hidden" name="other_imap_port" value="993">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: Zoho &mdash; Settings &rarr; Security &rarr; App passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/other-mail.svg" alt="" width="28" height="28"></span><span>Other</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<label class="cabinet-fld">SMTP host<input class="cabinet-inp" name="other_smtp_host" autocomplete="off" required></label>
+<label class="cabinet-fld">SMTP port<input class="cabinet-inp" type="number" name="other_smtp_port" placeholder="587" autocomplete="off" required></label>
+<label class="cabinet-fld">IMAP host<input class="cabinet-inp" name="other_imap_host" autocomplete="off" required></label>
+<label class="cabinet-fld">IMAP port<input class="cabinet-inp" type="number" name="other_imap_port" placeholder="993" autocomplete="off" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Ask your email provider for SMTP/IMAP host, port and an app password.</span></div>
+</details>
 </div>
 {% endif %}
 {% endif %}
@@ -114,19 +132,38 @@
 
 <div class="cabinet-blk">
 <div class="cabinet-blkh"><b>Calendar</b>
-<span class="cabinet-stat{% if business.calendar_connected %} on{% endif %}"><span class="cabinet-stat-dot"></span>{% if business.calendar_connected %}Connected{% if business.google_calendar_summary %}: {{ business.google_calendar_summary }}{% endif %}{% else %}Not connected{% endif %}</span>
+{% set cal_provider = business.calendar_provider or 'google' %}
+<span class="cabinet-stat{% if business.calendar_connected %} on{% endif %}"><span class="cabinet-stat-dot"></span>{% if business.calendar_connected %}Connected{% if cal_provider == 'google' and business.google_calendar_summary %}: {{ business.google_calendar_summary }}{% elif cal_provider == 'outlook' %}: {{ business.outlook_cal_address }}{% elif cal_provider == 'apple' %}: {{ business.apple_cal_address }}{% elif cal_provider == 'calendly' %}: Calendly{% endif %}{% else %}Not connected{% endif %}</span>
 </div>
 <span class="cabinet-hint">The agent offers free times from this calendar and adds booked meetings to it.</span>
-{% if not google_configured %}<p class="cabinet-hint">Google Calendar is not configured on this server.</p>
-{% elif not business.calendar_connected %}
+{% if not business.calendar_connected %}
 <div class="cabinet-providers">
-<form method="post" action="/app/settings/calendar/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span></button></form>
-<button type="button" class="cabinet-provider" disabled><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span><span class="cabinet-hint">Coming soon</span></button>
-<button type="button" class="cabinet-provider" disabled><span class="cabinet-provider-logo"><img src="/static/img/providers/apple.svg" alt="" width="30" height="30"></span><span>Apple</span><span class="cabinet-hint">Coming soon</span></button>
-<button type="button" class="cabinet-provider" disabled><span class="cabinet-provider-logo"><img src="/static/img/providers/calendly.svg" alt="" width="30" height="30"></span><span>Calendly</span><span class="cabinet-hint">Coming soon</span></button>
+{% if google_configured %}<form method="post" action="/app/settings/calendar/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook-calendar/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/apple.svg" alt="" width="30" height="30"></span><span>Apple</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/apple-calendar/connect" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Apple ID<input class="cabinet-inp" type="email" name="apple_id" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: Apple ID account page &rarr; Sign-In and Security &rarr; App-Specific Passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/calendly.svg" alt="" width="30" height="30"></span><span>Calendly</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/calendly/connect"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Personal access token<input class="cabinet-inp" type="password" name="token" autocomplete="off" maxlength="500" required></label>
+<button type="submit">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get a token: Calendly &rarr; Integrations &amp; apps &rarr; API &amp; webhooks &rarr; Personal access tokens.</span></div>
+</details>
 </div>
+{% elif cal_provider == 'calendly' %}
+<div class="cabinet-providers"><span class="cabinet-provider on"><span class="cabinet-provider-logo"><img src="/static/img/providers/calendly.svg" alt="" width="30" height="30"></span><span>Calendly</span><span class="cabinet-provider-check">&check; Connected</span></span></div>
+<p class="cabinet-hint">Calendly manages your availability. The agent shares your scheduling link instead of times.</p>
+<form method="post" action="/app/settings/calendar/disconnect"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Disconnect</button></form>
 {% else %}
-<div class="cabinet-providers"><span class="cabinet-provider on"><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span><span class="cabinet-provider-check">&check; Connected</span></span></div>
+<div class="cabinet-providers"><span class="cabinet-provider on"><span class="cabinet-provider-logo"><img src="/static/img/providers/{{ 'outlook' if cal_provider == 'outlook' else 'apple' if cal_provider == 'apple' else 'google-calendar' }}.svg" alt="" width="30" height="30"></span><span>{{ 'Outlook' if cal_provider == 'outlook' else 'Apple' if cal_provider == 'apple' else 'Google' }}</span><span class="cabinet-provider-check">&check; Connected</span></span></div>
 <form method="post" action="/app/settings/calendar">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <fieldset><legend>When you work</legend>
@@ -195,13 +232,9 @@
 {% endif %}
 </section>
 
-<button type="submit" form="business-form" class="btn pri cabinet-save-bar">Save changes</button>
-</div>
-</div>
-
-<form method="post" action="/app/settings" class="widget-form"><input type="hidden" name="csrf" value="{{ csrf }}">
 <section id="chat-on-your-website" class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>Chat on your website</h2><p>Paste one line on your site. Evorove sells your offer to your visitors. No code settings.</p></div>
+<form method="post" action="/app/settings" class="widget-form"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="cabinet-fld">Embed code<textarea class="cabinet-inp" id="widget-snippet" readonly rows="3">{{ widget_snippet }}</textarea></label>
 <button type="button" id="copy-widget-code" class="secondary">Copy code</button>
 <ol class="install-steps">
@@ -223,10 +256,16 @@
 <button type="button" class="widget-preview-launcher" tabindex="-1" aria-hidden="true">Chat</button>
 </div>
 <button class="btn pri">Save widget settings</button>
-</section>
 </form>
-<form method="post" action="/app/settings/widget-key"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reissue public key</button></form>
-<p class="cabinet-hint">Reissuing stops the old embed line until you paste the new one.</p>
+<div class="cabinet-divider"></div>
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Public key</span><span class="cabinet-hint">Reissuing stops the old embed line until you paste the new one.</span></div>
+<form method="post" action="/app/settings/widget-key" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reissue public key</button></form>
+</div>
+</section>
+
+<button type="submit" form="business-form" class="btn pri cabinet-save-bar">Save changes</button>
+</div>
+</div>
 <script src="/static/naics_picker.js" defer></script>
 <script src="/static/settings.js" defer></script>
 {% endblock %}

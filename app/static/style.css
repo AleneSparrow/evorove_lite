@@ -504,8 +504,8 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 
 /* Step 3: the Contacts tab -- a compact add row, a collapsed CSV import, a shared table */
 .contacts-page{max-width:1300px;margin:0 auto}
-.compact-add-row{display:flex;gap:12px;align-items:center;margin:20px 0 8px}
-.compact-add-row input{flex:1;margin:0}
+.compact-add-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:20px 0 8px}
+.compact-add-row input{flex:1 1 160px;min-width:0;margin:0}
 .collected-row-prompt{grid-column:1/-1;margin:0 0 4px;font-weight:600;color:var(--text)}
 .csv-import{margin:8px 0 20px}
 .csv-import summary{font-weight:600;color:var(--muted);cursor:pointer}
@@ -610,16 +610,26 @@ body.cabinet .cabinet-agent-toggle.on:hover{background:var(--text)}
 .cabinet-agent-toggle.on span{left:21px;background:var(--bg)}
 .cabinet-agent-sub{margin:0;font-size:12px;color:var(--muted)}
 .cabinet-main{flex:999 1 560px;min-width:0;padding:28px 40px 56px;display:flex;flex-direction:column;gap:24px;position:relative}
-.cabinet-avatar{position:fixed;top:24px;right:40px;z-index:5;width:40px;height:40px;border-radius:50%;border:1px solid #33302b;background:var(--inset);color:var(--text);font:inherit;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;text-decoration:none;min-height:0}
+.cabinet-avatar{flex:none;margin-left:auto;width:40px;height:40px;border-radius:50%;border:1px solid #33302b;background:var(--inset);color:var(--text);font:inherit;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;text-decoration:none;min-height:0}
 .cabinet-avatar:hover,.cabinet-avatar:focus-visible{border-color:var(--muted);color:var(--text)}
-body.cabinet h1{font-size:40px}
-body.cabinet .cabinet-page-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding-right:56px}
+body.cabinet h1{font-size:clamp(26px,7vw,40px);white-space:nowrap}
+body.cabinet .cabinet-page-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 body.cabinet .cabinet-page-head h1{margin:0}
 body.cabinet .cabinet-page-sub{display:flex;flex-direction:column;gap:6px;margin-right:auto}
 body.cabinet .cabinet-page-sub .mut{font-size:13px}
 /* Cream primary / flat-dark secondary buttons, borderless cards and fields, everywhere in the cabinet. */
 body.cabinet button,body.cabinet .button,body.cabinet .ev-btn-primary,body.cabinet .btn{background:var(--text);color:var(--bg);border:0}
 body.cabinet button:hover,body.cabinet .button:hover,body.cabinet .ev-btn-primary:hover,body.cabinet .btn:hover{background:#fff;color:var(--bg)}
+/* Plain/utility buttons that are not calls to action: the element selector
+   above outranks their own (lower-specificity) class rules, so restate them
+   here with enough specificity to win. */
+body.cabinet .person-link,body.cabinet .naics-leaf,body.cabinet .keyword-suggestions button{background:transparent;color:var(--text)}
+body.cabinet .naics-leaf:hover,body.cabinet .keyword-suggestions button:hover{background:var(--inset);color:var(--text)}
+body.cabinet .chip-remove{background:transparent;color:var(--muted)}
+body.cabinet .chip-remove:hover{background:transparent;color:var(--accent)}
+body.cabinet .fact-delete{background:transparent;color:var(--muted)}
+body.cabinet .fact-delete:hover{background:var(--inset);color:var(--accent)}
+body.cabinet .widget-preview-launcher{background:var(--preview-accent,var(--accent));color:var(--on-accent)}
 body.cabinet .secondary,body.cabinet a.secondary,body.cabinet button.secondary,body.cabinet .btn:not(.pri){background:var(--chip);color:var(--text);border:0}
 body.cabinet a.secondary{padding:0 18px;border-radius:6px}
 body.cabinet .secondary:hover,body.cabinet a.secondary:hover,body.cabinet button.secondary:hover,body.cabinet .btn:not(.pri):hover{background:#2a2722;color:var(--text)}
@@ -637,8 +647,8 @@ body.cabinet fieldset{border:0;background:var(--card)}
 .cabinet-settings-cols{display:flex;flex-wrap:wrap;gap:32px;align-items:flex-start}
 .cabinet-settings-main{flex:999 1 560px;min-width:0;max-width:820px;display:flex;flex-direction:column;gap:20px;padding-bottom:70px}
 .cabinet-sec{padding:24px;display:flex;flex-direction:column;gap:18px}
-.cabinet-sec-head{display:flex;align-items:baseline;gap:12px;padding-bottom:4px}
-.cabinet-sec-head h2{margin:0;font-family:"Barlow Condensed",sans-serif;font-weight:600;font-size:24px;letter-spacing:.06em;text-transform:uppercase}
+.cabinet-sec-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding-bottom:4px}
+.cabinet-sec-head h2{margin:0;white-space:nowrap;font-family:"Barlow Condensed",sans-serif;font-weight:600;font-size:24px;letter-spacing:.06em;text-transform:uppercase}
 .cabinet-sec-head p{margin:0;font-size:13px;color:var(--muted)}
 .cabinet-fld{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:600}
 body.cabinet .cabinet-inp,body.cabinet textarea.cabinet-inp{min-height:42px;height:42px;background:var(--field);border:1px solid transparent;border-radius:8px;padding:0 12px;color:var(--text);font:inherit;font-weight:400;font-size:14px;width:100%}
@@ -667,6 +677,13 @@ body.cabinet .cabinet-provider:hover{background:var(--field)}
 body.cabinet .cabinet-provider.on{background:var(--chip)}
 .cabinet-provider-check{font-size:11px;color:var(--text)}
 .cabinet-provider-logo{width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:26px;line-height:1}
+.cabinet-provider-details summary{cursor:pointer;list-style:none}
+.cabinet-provider-details summary::-webkit-details-marker{display:none}
+.cabinet-provider-details summary::marker{content:""}
+.cabinet-provider-details[open]{grid-column:1/-1;background:var(--field);border-radius:10px}
+.cabinet-provider-details[open] summary{background:var(--chip)}
+.cabinet-provider-form{padding:4px 12px 16px}
+.cabinet-provider-form .cabinet-hint{display:block;margin-top:8px}
 .cabinet-save-bar{position:sticky;bottom:16px;align-self:flex-end;box-shadow:0 10px 30px rgba(0,0,0,.5)}
 .cabinet-drop{border:1.5px dashed #3a3731;border-radius:10px;padding:20px;display:flex;align-items:center;gap:14px;background:#0a0907}
 .cabinet-doc-row{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:8px;background:#141310}
@@ -741,6 +758,8 @@ body.cabinet .column{background:linear-gradient(180deg,var(--card2),var(--card))
 body.cabinet .column h2{color:var(--text)}
 body.cabinet .column:last-child h2{color:var(--text)}
 body.cabinet .count{color:var(--muted);font-weight:700}
+body.cabinet .lead-list li{border-bottom:0}
+body.cabinet .person-link{border-radius:8px;padding:11px 12px}
 body.cabinet .lead-list a:hover,body.cabinet .person-link:hover{color:var(--text);background:var(--field);border-radius:8px}
 body.cabinet .person-popover{background:var(--chip);border:0;box-shadow:0 24px 60px rgba(0,0,0,.7)}
 .cabinet-quote{border-left:2px solid #4e4a43;padding:2px 0 2px 12px;font-size:13px;line-height:19px;color:#c9c0ad}
@@ -750,12 +769,22 @@ body.cabinet .person-popover{background:var(--chip);border:0;box-shadow:0 24px 6
   .cabinet-shell{flex-direction:column}
   .cabinet-side{max-width:none;width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 16px}
   .cabinet-logo{padding:0}
-  .cabinet-nav{flex:1 1 auto;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;min-width:0}
+  .cabinet-nav{flex:1 1 auto;flex-direction:row;flex-wrap:wrap;min-width:0}
   .cabinet-nav a{white-space:nowrap}
   .cabinet-agent{margin-top:0;flex-direction:row;flex-basis:100%}
   .cabinet-agent-card{width:100%;padding:8px 12px;flex-direction:row;align-items:center;gap:10px}
   .cabinet-agent-row{flex:1}
   .cabinet-agent-sub{display:none}
-  .cabinet-main{padding:24px 20px 40px}
-  .cabinet-avatar{top:16px;right:16px}
+  .cabinet-main{padding:24px 20px 40px;width:100%}
+  .cabinet-main>*{max-width:100%;margin-left:0;margin-right:0}
+  .cabinet-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .cabinet-kpi{padding:12px 14px}
+  .cabinet-kpi .v{font-size:32px}
+  .cabinet-kpi .cabinet-lab{letter-spacing:.06em}
+  body.cabinet .board{display:flex;flex-direction:column;flex-wrap:nowrap;overflow-x:visible;gap:16px}
+  body.cabinet .column{flex:1 1 auto;width:100%;min-height:0}
+  .cabinet-crm-head{gap:10px}
+  .cabinet-crm-search{min-width:0;width:100%}
+  .cabinet-save-bar{position:sticky}
+  .cabinet-settings-main{padding-bottom:90px}
 }

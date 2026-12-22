@@ -109,10 +109,12 @@ def business_row(settings):
 
 # --- connect -------------------------------------------------------------------------
 
-def test_outlook_button_only_when_microsoft_keys_are_set(client, settings):
+def test_outlook_tile_always_visible_but_only_working_when_microsoft_keys_are_set(client, settings):
     signup(client)
     email_block = client.get('/app/settings').text.split('id="your-mailbox"')[1].split('<b>Calendar</b>')[0]
-    assert '>Outlook<' not in email_block
+    assert '>Outlook<' in email_block
+    assert 'action="/app/settings/outlook/connect"' not in email_block
+    assert 'data-unavailable' in email_block
     enable_microsoft(settings)
     page = client.get('/app/settings').text
     assert 'action="/app/settings/outlook/connect"' in page and '>Outlook<' in page

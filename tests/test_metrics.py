@@ -117,7 +117,6 @@ def test_metrics_page_shows_this_business_only(client, settings):
     assert 'What happened.' in page.text and 'First letters' in page.text and '50.0% of the previous step' in page.text
     assert 'AI usage this month:' in page.text
     assert '99999' not in page.text
-    assert 'href="/app/metrics"' in client.get('/app').text
     with TestClient(create_app(settings, scheduler_enabled=False), base_url='https://testserver', follow_redirects=False) as anon:
         denied = anon.get('/app/metrics')
     assert denied.status_code == 303 and denied.headers['location'] == '/login'

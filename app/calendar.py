@@ -218,6 +218,10 @@ def parse_choice(text):
 def offer_slots(db, biz, person, settings=None, client=None, now=None, count=3):
     if not connected(biz):
         return None
+    if (biz.get('calendar_provider') or 'google') == 'calendly':
+        from . import calendly
+        link = calendly.offer_link(biz)
+        return [{'label': 'Pick a time that works for you', 'link': link}] if link else []
     busy = _busy(db, biz, settings=settings, client=client, now=now)
     slots = open_slots(biz, busy, now=now, count=count, buyer_tz=person.get('timezone') if person else None)
     if not slots:
@@ -370,6 +374,16 @@ def refresh_access(db, biz, settings=None, client=None):
 
 def revoke(db, biz, settings=None, client=None):
     settings = settings or app_settings.load()
+    provider = (biz or {}).get('calendar_provider') or 'google'
+    if provider == 'outlook':
+        from . import outlook_calendar
+        return outlook_calendar.revoke(db, biz, settings)
+    if provider == 'apple':
+        from . import apple_calendar
+        return apple_calendar.revoke(db, biz, settings)
+    if provider == 'calendly':
+        from . import calendly
+        return calendly.revoke(db, biz, settings)
     token = None
     if biz and biz['google_refresh_token_enc']:
         try:
@@ -443,6 +457,15 @@ def list_calendars(db, biz, settings=None, client=None):
 
 
 def freebusy(db, biz, settings=None, client=None, now=None):
+    provider = biz.get('calendar_provider') or 'google'
+    if provider == 'outlook':
+        from . import outlook_calendar
+        return outlook_calendar.freebusy(db, biz, settings or app_settings.load(),
+                                          now or datetime.now(timezone.utc), LOOKAHEAD_DAYS)
+    if provider == 'apple':
+        from . import apple_calendar
+        return apple_calendar.freebusy(db, biz, settings or app_settings.load(),
+                                        now or datetime.now(timezone.utc), LOOKAHEAD_DAYS)
     access = refresh_access(db, biz, settings=settings, client=client)
     calendar_id = biz['google_calendar_id'] or 'primary'
     now = now or datetime.now(timezone.utc)
@@ -491,6 +514,18 @@ def _event_description(settings, biz, person, guest):
 
 
 def create_event(db, biz, person, start, end, settings=None, client=None):
+    provider = biz.get('calendar_provider') or 'google'
+    settings = settings or app_settings.load()
+    if provider == 'outlook':
+        from . import outlook_calendar
+        from .people_card import real_email
+        description = _event_description(settings, biz, person, real_email((person or {}).get('email')))
+        return outlook_calendar.create_event(db, biz, person, start, end, settings, description)
+    if provider == 'apple':
+        from . import apple_calendar
+        from .people_card import real_email
+        description = _event_description(settings, biz, person, real_email((person or {}).get('email')))
+        return apple_calendar.create_event(db, biz, person, start, end, settings, description)
     access = refresh_access(db, biz, settings=settings, client=client)
     calendar_id = biz['google_calendar_id'] or 'primary'
     kind = _meeting_kind(biz)

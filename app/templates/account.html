@@ -1,5 +1,5 @@
 {% extends 'app_frame.html' %}{% block title %}Account{% endblock %}{% block content %}
-<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Account</h1><span class="mut">Your profile, sign-in, security and privacy.</span></div></div>
+<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Account</h1><span class="mut">Your profile, sign-in, security and privacy.</span></div>{% include 'cabinet_avatar.html' %}</div>
 
 {% if request.query_params.get('saved') %}<p role="status">Saved.</p>{% endif %}
 {% if request.query_params.get('photo') == 'saved' %}<p role="status">Photo updated.</p>{% endif %}

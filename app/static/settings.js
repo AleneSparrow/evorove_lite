@@ -201,7 +201,7 @@
   // textarea sized to its own content via CSS field-sizing), Save only shows
   // once it actually changed, and delete sits behind a small x plus an
   // inline confirm step instead of a native confirm().
-  document.querySelectorAll(".fact-row").forEach(function (row) {
+  document.querySelectorAll(".cabinet-fact-row").forEach(function (row) {
     var text = row.querySelector(".fact-text");
     var save = row.querySelector(".fact-save");
     if (text && save) {
@@ -217,5 +217,14 @@
     if (cancel && confirmRow && del) {
       cancel.addEventListener("click", function () { confirmRow.hidden = true; del.hidden = false; });
     }
+  });
+})();
+
+(function () {
+  // A provider tile with no keys set yet: clicking it says so, without hiding the tile.
+  document.querySelectorAll("[data-unavailable]").forEach(function (btn) {
+    var msg = btn.querySelector(".provider-unavailable-msg");
+    if (!msg) return;
+    btn.addEventListener("click", function () { msg.hidden = false; });
   });
 })();

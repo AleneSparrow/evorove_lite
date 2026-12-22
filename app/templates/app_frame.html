@@ -30,5 +30,4 @@
 {% block content %}{% endblock %}
 </main>
 </div>
-<a href="/account" class="cabinet-avatar" aria-label="Account"{% if request.url.path == '/account' %} aria-current="page"{% endif %}>{% if avatar_photo is defined and avatar_photo %}<img src="/account/photo" alt="" width="40" height="40">{% else %}{{ avatar_letter|default('A') }}{% endif %}</a>
 </body></html>

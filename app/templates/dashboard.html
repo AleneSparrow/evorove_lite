@@ -1,5 +1,5 @@
 {% extends 'app_frame.html' %}{% block title %}Results{% endblock %}{% block content %}
-<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Results</h1><span class="mut">How many people you added, who replied, and what turned into money.</span></div></div>
+<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Results</h1><span class="mut">How many people you added, who replied, and what turned into money.</span></div>{% include 'cabinet_avatar.html' %}</div>
 <nav class="results-periods" aria-label="Period">{% for key, label in periods %}<a href="/dashboard?period={{ key }}" {% if period == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% if empty %}
 <section class="results-empty" role="status"><p>No activity yet. Add contacts to get started.</p><a class="button" href="/app/base">Add contacts</a></section>
