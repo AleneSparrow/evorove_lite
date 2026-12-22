@@ -621,6 +621,7 @@ body.cabinet .cabinet-page-sub .mut{font-size:13px}
 body.cabinet button,body.cabinet .button,body.cabinet .ev-btn-primary,body.cabinet .btn{background:var(--text);color:var(--bg);border:0}
 body.cabinet button:hover,body.cabinet .button:hover,body.cabinet .ev-btn-primary:hover,body.cabinet .btn:hover{background:#fff;color:var(--bg)}
 body.cabinet .secondary,body.cabinet a.secondary,body.cabinet button.secondary,body.cabinet .btn:not(.pri){background:var(--chip);color:var(--text);border:0}
+body.cabinet a.secondary{padding:0 18px;border-radius:6px}
 body.cabinet .secondary:hover,body.cabinet a.secondary:hover,body.cabinet button.secondary:hover,body.cabinet .btn:not(.pri):hover{background:#2a2722;color:var(--text)}
 body.cabinet .btn.pri{background:var(--text);color:var(--bg)}
 body.cabinet .btn.pri:hover{background:#fff}
@@ -676,13 +677,55 @@ body.cabinet .cabinet-provider.on{background:var(--chip)}
 .cabinet-photo{width:64px;height:64px;border-radius:50%;background:#282622;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:24px;flex:none;overflow:hidden}
 .cabinet-photo img{width:100%;height:100%;object-fit:cover}
 .cabinet-plan-badge{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--bg);background:var(--text);border-radius:999px;padding:1px 7px}
-.cabinet-row{display:flex;align-items:center;gap:12px}
+.cabinet-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .cabinet-row-pad{padding:12px 14px;border-radius:8px;background:var(--field)}
 body.cabinet .cabinet-toggle{width:40px;height:22px;min-height:0;padding:0;border-radius:999px;border:0;background:var(--field);position:relative;cursor:pointer}
 body.cabinet .cabinet-toggle.on{background:var(--text)}
 .cabinet-toggle span{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--muted)}
 .cabinet-toggle.on span{left:21px;background:var(--bg)}
 .cabinet-danger{color:var(--accent)}
+body.cabinet summary::after,body.cabinet details[open] summary::after{content:none}
+body.cabinet details{padding:0;border-bottom:0}
+body.cabinet summary.secondary{display:inline-flex;justify-content:flex-start;height:40px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:600}
+.cabinet-avatar img{border-radius:50%;object-fit:cover}
+
+/* Utility classes: CSP's default-src (no style-src) blocks inline style=""
+   attributes, so one-off layout tweaks on cabinet pages go through these
+   instead of inline styles. */
+.u-flex{display:flex}
+.u-col{display:flex;flex-direction:column}
+.u-contents{display:contents}
+.u-wrap{flex-wrap:wrap}
+.u-items-center{align-items:center}
+.u-items-end{align-items:end}
+.u-justify-between{justify-content:space-between}
+.u-gap2{gap:2px}
+.u-gap6{gap:6px}
+.u-gap8{gap:8px}
+.u-gap20{gap:20px}
+.u-mt6{margin-top:6px}
+.u-mt8{margin-top:8px}
+.u-mt10{margin-top:10px}
+.u-mt12{margin-top:12px}
+.u-m0{margin:0}
+.u-ml-auto{margin-left:auto}
+.u-self-start{align-self:flex-start}
+.u-justify-self-start{justify-self:start}
+.u-grid-span{grid-column:1/-1}
+.u-no-list{list-style:none}
+.u-flex1{flex:1}
+.u-fs12{font-size:12px}
+.u-fs13{font-size:13px}
+.u-text-left{text-align:left}
+.u-strong{font-size:14px;font-weight:600}
+.u-maxw240{max-width:240px}
+.u-maxw320{max-width:320px}
+.u-maxw360{max-width:360px}
+.u-maxw760{max-width:760px}
+.u-h30{height:30px;padding:0 12px;font-size:13px}
+.u-h32{height:32px}
+.u-h34{height:34px}
+.u-plan-row{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:700}
 
 /* CRM board (2026-12): same board.html/columns.html structure, all stages one
    neutral color -- no per-stage accent. */
@@ -705,12 +748,13 @@ body.cabinet .person-popover{background:var(--chip);border:0;box-shadow:0 24px 6
   .cabinet-subnav{position:static;max-width:none;flex-direction:row;flex-wrap:wrap}
   .cabinet-settings-main{max-width:none}
   .cabinet-shell{flex-direction:column}
-  .cabinet-side{max-width:none;width:100%;flex-direction:row;align-items:center;gap:16px;padding:14px 16px;overflow-x:auto}
+  .cabinet-side{max-width:none;width:100%;flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 16px}
   .cabinet-logo{padding:0}
-  .cabinet-nav{flex-direction:row;flex-wrap:nowrap}
+  .cabinet-nav{flex:1 1 auto;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;min-width:0}
   .cabinet-nav a{white-space:nowrap}
-  .cabinet-agent{margin-top:0;margin-left:auto;flex-direction:row}
-  .cabinet-agent-card{padding:8px 12px;flex-direction:row;align-items:center;gap:10px}
+  .cabinet-agent{margin-top:0;flex-direction:row;flex-basis:100%}
+  .cabinet-agent-card{width:100%;padding:8px 12px;flex-direction:row;align-items:center;gap:10px}
+  .cabinet-agent-row{flex:1}
   .cabinet-agent-sub{display:none}
   .cabinet-main{padding:24px 20px 40px}
   .cabinet-avatar{top:16px;right:16px}

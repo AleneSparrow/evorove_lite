@@ -7,56 +7,56 @@
 {% if request.query_params.get('password') == 'changed' %}<p role="status">Password changed.</p>{% endif %}
 {% if request.query_params.get('signin') == 'removed' %}<p role="status">Sign-in method removed.</p>{% endif %}
 
-<div style="display:flex;flex-direction:column;gap:20px;max-width:760px">
+<div class="u-col u-gap20 u-maxw760">
 
 <section class="cabinet-sec card">
-<div class="cabinet-row" style="flex-wrap:wrap">
+<div class="cabinet-row u-wrap">
 <span class="cabinet-photo">{% if has_photo %}<img src="/account/photo" alt="">{% else %}{{ avatar_letter }}{% endif %}</span>
-<div style="display:flex;flex-direction:column;gap:6px">
-<span style="display:flex;align-items:center;gap:8px;font-size:18px;font-weight:700">{{ me.display_name or me.email }} <span class="cabinet-plan-badge" title="{{ plan_label }} plan"><svg width="9" height="9" viewBox="0 0 24 24" fill="#070604" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.7-5.2 4.6 1.5 6.8L12 17l-6.1 3.4 1.5-6.8L2.2 9l6.9-.7z"/></svg>{{ plan_label }}</span></span>
-<form method="post" action="/account/photo" enctype="multipart/form-data" style="display:flex;gap:8px;align-items:center"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="photo" accept="image/png,image/jpeg,image/webp" required><button type="submit" class="secondary" style="height:30px;padding:0 12px;font-size:13px">Change photo</button></form>
+<div class="u-col u-gap6">
+<span class="u-plan-row">{{ me.display_name or me.email }} <span class="cabinet-plan-badge" title="{{ plan_label }} plan"><svg width="9" height="9" viewBox="0 0 24 24" fill="#070604" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.7-5.2 4.6 1.5 6.8L12 17l-6.1 3.4 1.5-6.8L2.2 9l6.9-.7z"/></svg>{{ plan_label }}</span></span>
+<form method="post" action="/account/photo" enctype="multipart/form-data" class="u-flex u-gap8 u-items-center"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="photo" accept="image/png,image/jpeg,image/webp" required><button type="submit" class="secondary u-h30">Change photo</button></form>
 </div>
-<a href="/app/billing" class="secondary" style="margin-left:auto;height:40px;display:inline-flex;align-items:center;padding:0 16px;border-radius:8px">Manage plan</a>
+<a href="/app/billing" class="secondary u-ml-auto">Manage plan</a>
 <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Log out</button></form>
 </div>
 <form method="post" action="/account/profile" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="cabinet-fld">Your name<input class="cabinet-inp" name="display_name" maxlength="120" value="{{ me.display_name or '' }}"></label>
 <label class="cabinet-fld">Time zone<input class="cabinet-inp" name="timezone" placeholder="America/New_York" value="{{ me.timezone or '' }}"></label>
-<button type="submit" class="secondary" style="grid-column:1/-1;align-self:start">Save</button>
+<button type="submit" class="secondary u-grid-span u-self-start">Save</button>
 </form>
 </section>
 
 <section class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>Sign-in</h2><p>The email you use to log in to Evorove.</p></div>
-<div class="cabinet-row cabinet-row-pad"><div style="display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">{{ me.email }}</span><span class="cabinet-hint">Main email</span></div>
-<details style="margin-left:auto"><summary class="secondary" style="height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:8px;background:var(--chip);cursor:pointer;list-style:none">Change</summary>
-<form method="post" action="/account/email" style="display:flex;gap:8px;margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="change"><input class="cabinet-inp" type="email" name="email" placeholder="new@address.com" required><button type="submit" class="secondary">Send link</button></form>
+<div class="cabinet-row cabinet-row-pad"><div class="u-col"><span class="u-strong">{{ me.email }}</span><span class="cabinet-hint">Main email</span></div>
+<details class="u-ml-auto"><summary class="secondary">Change</summary>
+<form method="post" action="/account/email" class="u-flex u-gap8 u-mt10"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="change"><input class="cabinet-inp" type="email" name="email" placeholder="new@address.com" required><button type="submit" class="secondary">Send link</button></form>
 </details>
 </div>
 {% for addr in secondary_emails %}
-<div class="cabinet-row cabinet-row-pad"><div style="display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">{{ addr.email }}</span><span class="cabinet-hint">Second email</span></div>
-<form method="post" action="/account/email/{{ addr.id }}/remove" style="margin-left:auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" style="height:34px">Remove</button></form>
+<div class="cabinet-row cabinet-row-pad"><div class="u-col"><span class="u-strong">{{ addr.email }}</span><span class="cabinet-hint">Second email</span></div>
+<form method="post" action="/account/email/{{ addr.id }}/remove" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Remove</button></form>
 </div>
 {% endfor %}
-<details><summary class="secondary" style="height:40px;display:inline-flex;align-items:center;padding:0 16px;border-radius:8px;background:var(--chip);cursor:pointer;list-style:none;align-self:flex-start">Add another email</summary>
-<form method="post" action="/account/email" style="display:flex;gap:8px;margin-top:10px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="add"><input class="cabinet-inp" type="email" name="email" placeholder="second@address.com" required><button type="submit" class="secondary">Send link</button></form>
+<details><summary class="secondary u-self-start">Add another email</summary>
+<form method="post" action="/account/email" class="u-flex u-gap8 u-mt10"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="add"><input class="cabinet-inp" type="email" name="email" placeholder="second@address.com" required><button type="submit" class="secondary">Send link</button></form>
 </details>
 <div class="cabinet-divider"></div>
 {% for method in sign_in_methods %}
-<div class="cabinet-row"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">{{ method.label }}</span><span class="cabinet-hint">{{ method.email }}</span></div>
-{% if method.removable %}<form method="post" action="/account/sign-in/{{ method.provider }}/unlink" style="margin-left:auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" style="height:34px">Unlink</button></form>{% elif method.provider != 'password' %}<span class="cabinet-hint" style="margin-left:auto">Only way in</span>{% endif %}
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">{{ method.label }}</span><span class="cabinet-hint">{{ method.email }}</span></div>
+{% if method.removable %}<form method="post" action="/account/sign-in/{{ method.provider }}/unlink" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Unlink</button></form>{% elif method.provider != 'password' %}<span class="cabinet-hint u-ml-auto">Only way in</span>{% endif %}
 </div>
 {% endfor %}
 {% if has_password %}
-<div class="cabinet-row"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Password</span></div>
-<details style="margin-left:auto"><summary class="secondary" style="height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:8px;background:var(--chip);cursor:pointer;list-style:none">Change password</summary>
-<form method="post" action="/account/password" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;max-width:320px"><input type="hidden" name="csrf" value="{{ csrf }}"><input class="cabinet-inp" type="password" name="current_password" placeholder="Current password" autocomplete="current-password" required><input class="cabinet-inp" type="password" name="new_password" placeholder="New password" autocomplete="new-password" required><button type="submit" class="secondary" style="align-self:flex-start">Change password</button></form>
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Password</span></div>
+<details class="u-ml-auto"><summary class="secondary">Change password</summary>
+<form method="post" action="/account/password" class="u-col u-gap8 u-mt10 u-maxw320"><input type="hidden" name="csrf" value="{{ csrf }}"><input class="cabinet-inp" type="password" name="current_password" placeholder="Current password" autocomplete="current-password" required><input class="cabinet-inp" type="password" name="new_password" placeholder="New password" autocomplete="new-password" required><button type="submit" class="secondary u-self-start">Change password</button></form>
 </details>
 </div>
 {% else %}
-<div class="cabinet-row"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Password</span><span class="cabinet-hint">Signed in with {{ oauth_label }}. Set a password to also sign in with email.</span></div>
-<details style="margin-left:auto"><summary class="secondary" style="height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:8px;background:var(--chip);cursor:pointer;list-style:none">Set a password</summary>
-<form method="post" action="/account/password" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;max-width:320px"><input type="hidden" name="csrf" value="{{ csrf }}"><input class="cabinet-inp" type="password" name="new_password" placeholder="New password" autocomplete="new-password" required><button type="submit" class="secondary" style="align-self:flex-start">Set password</button></form>
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Password</span><span class="cabinet-hint">Signed in with {{ oauth_label }}. Set a password to also sign in with email.</span></div>
+<details class="u-ml-auto"><summary class="secondary">Set a password</summary>
+<form method="post" action="/account/password" class="u-col u-gap8 u-mt10 u-maxw320"><input type="hidden" name="csrf" value="{{ csrf }}"><input class="cabinet-inp" type="password" name="new_password" placeholder="New password" autocomplete="new-password" required><button type="submit" class="secondary u-self-start">Set password</button></form>
 </details>
 </div>
 {% endif %}
@@ -64,31 +64,31 @@
 
 <section class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>Two-step sign-in</h2><p>We text a code to your phone when you log in from a new device.</p></div>
-<form method="post" action="/account/2fa" class="cabinet-two" style="align-items:end">
+<form method="post" action="/account/2fa" class="cabinet-two u-items-end">
 <label class="cabinet-fld">Phone number<input class="cabinet-inp" type="tel" name="phone" placeholder="+1 555 0100" value="{{ me.phone or '' }}"{% if not twofa_available %} disabled{% endif %}></label>
-<button type="submit" class="btn pri" style="justify-self:start"{% if not twofa_available %} disabled{% endif %}>Send code</button>
+<button type="submit" class="btn pri u-justify-self-start"{% if not twofa_available %} disabled{% endif %}>Send code</button>
 </form>
 <span class="cabinet-hint">{% if twofa_available %}Off until you confirm your phone.{% else %}Coming soon.{% endif %}</span>
 </section>
 
 <section class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>Privacy</h2><p>Your data and what we send you.</p></div>
-<div class="cabinet-row"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Product news by email</span><span class="cabinet-hint">New features and tips, about once a month</span></div>
-<form method="post" action="/account/product-news" style="margin-left:auto"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ '0' if me.product_news_opt_in else '1' }}"><button type="submit" class="cabinet-toggle{% if me.product_news_opt_in %} on{% endif %}" aria-label="Product news {{ 'off' if me.product_news_opt_in else 'on' }}"><span aria-hidden="true"></span></button></form>
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Product news by email</span><span class="cabinet-hint">New features and tips, about once a month</span></div>
+<form method="post" action="/account/product-news" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="enabled" value="{{ '0' if me.product_news_opt_in else '1' }}"><button type="submit" class="cabinet-toggle{% if me.product_news_opt_in %} on{% endif %}" aria-label="Product news {{ 'off' if me.product_news_opt_in else 'on' }}"><span aria-hidden="true"></span></button></form>
 </div>
 <div class="cabinet-divider"></div>
-<div class="cabinet-row"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Download my data</span><span class="cabinet-hint">Contacts, conversations and settings in one file</span></div>
-<form method="post" action="/account/export" style="margin-left:auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" style="height:34px">Download</button></form>
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Download my data</span><span class="cabinet-hint">Contacts, conversations and settings in one file</span></div>
+<form method="post" action="/account/export" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Download</button></form>
 </div>
 <div class="cabinet-divider"></div>
-<div class="cabinet-row"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Delete account</span><span class="cabinet-hint">Removes your account and all data. This can&rsquo;t be undone.</span></div>
-<details style="margin-left:auto"><summary class="secondary cabinet-danger" style="height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:8px;background:var(--chip);cursor:pointer;list-style:none">Delete account</summary>
-<form method="post" action="/account/delete" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;max-width:360px">
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Delete account</span><span class="cabinet-hint">Removes your account and all data. This can&rsquo;t be undone.</span></div>
+<details class="u-ml-auto"><summary class="secondary cabinet-danger">Delete account</summary>
+<form method="post" action="/account/delete" class="u-col u-gap8 u-mt10 u-maxw360">
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <span class="cabinet-hint">Type DELETE and your password to permanently remove your account and all of its data.</span>
 <input class="cabinet-inp" name="confirm" placeholder="Type DELETE" autocomplete="off" required>
 {% if has_password %}<input class="cabinet-inp" type="password" name="password" placeholder="Password" autocomplete="current-password" required>{% endif %}
-<button type="submit" class="secondary cabinet-danger" style="align-self:flex-start">Permanently delete my account</button>
+<button type="submit" class="secondary cabinet-danger u-self-start">Permanently delete my account</button>
 </form>
 </details>
 </div>

@@ -18,7 +18,7 @@
 <div class="cabinet-agent-row">
 <span class="cabinet-agent-dot{% if not business.outreach_paused %} on{% endif %}" aria-hidden="true"></span>
 <span class="cabinet-agent-label" id="agent-label">{% if business.outreach_paused %}Agent is off{% else %}Agent is working{% endif %}</span>
-<form method="post" action="/app/settings/agent" style="margin:0 0 0 auto"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="agent" value="{{ 'on' if business.outreach_paused else 'off' }}"><input type="hidden" name="next" value="{{ request.url.path }}"><button type="submit" class="cabinet-agent-toggle{% if not business.outreach_paused %} on{% endif %}" role="switch" aria-checked="{{ 'false' if business.outreach_paused else 'true' }}" aria-labelledby="agent-label"{% if business.outreach_paused and not has_mailing_address %} disabled aria-describedby="agent-hint"{% endif %}><span aria-hidden="true"></span></button></form>
+<form method="post" action="/app/settings/agent" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="agent" value="{{ 'on' if business.outreach_paused else 'off' }}"><input type="hidden" name="next" value="{{ request.url.path }}"><button type="submit" class="cabinet-agent-toggle{% if not business.outreach_paused %} on{% endif %}" role="switch" aria-checked="{{ 'false' if business.outreach_paused else 'true' }}" aria-labelledby="agent-label"{% if business.outreach_paused and not has_mailing_address %} disabled aria-describedby="agent-hint"{% endif %}><span aria-hidden="true"></span></button></form>
 </div>
 {% if business.outreach_paused and not has_mailing_address %}<span class="cabinet-agent-sub mut" id="agent-hint">Add your mailing address to start</span>
 {% else %}<span class="cabinet-agent-sub mut">{{ emails_sent_today|default(0) }} email{{ '' if emails_sent_today == 1 else 's' }} sent today</span>{% endif %}
@@ -30,5 +30,5 @@
 {% block content %}{% endblock %}
 </main>
 </div>
-<a href="/account" class="cabinet-avatar" aria-label="Account"{% if request.url.path == '/account' %} aria-current="page"{% endif %}>{% if avatar_photo is defined and avatar_photo %}<img src="/account/photo" alt="" width="40" height="40" style="border-radius:50%;object-fit:cover">{% else %}{{ avatar_letter|default('A') }}{% endif %}</a>
+<a href="/account" class="cabinet-avatar" aria-label="Account"{% if request.url.path == '/account' %} aria-current="page"{% endif %}>{% if avatar_photo is defined and avatar_photo %}<img src="/account/photo" alt="" width="40" height="40">{% else %}{{ avatar_letter|default('A') }}{% endif %}</a>
 </body></html>

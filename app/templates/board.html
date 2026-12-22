@@ -1,6 +1,6 @@
 {% extends 'app_frame.html' %}{% block title %}CRM{% endblock %}{% block content %}
 <div class="cabinet-crm-head">
-<div style="display:flex;flex-direction:column;gap:6px;margin-right:auto"><h1>CRM</h1>{% if crm_subheading %}<span class="mut" style="font-size:13px">{{ crm_subheading }}</span>{% endif %}</div>
+<div class="cabinet-page-sub"><h1>CRM</h1>{% if crm_subheading %}<span class="mut">{{ crm_subheading }}</span>{% endif %}</div>
 <form method="get" action="/app/base" class="card cabinet-crm-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#958f83" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input type="text" name="q" placeholder="Search companies or people" maxlength="200"></form>
 <a href="/app/base?add=1" class="secondary">Add contact</a>
 {% if can_search %}{% if not trial_search_blocked|default(false) %}{% if search_ready %}<form method="post" action="/app/find-people" hx-post="/app/find-people" hx-target="#search-status" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Find leads</button></form>{% else %}<a href="/app/settings">Choose your niche and keywords</a>{% endif %}{% endif %}{% else %}<a class="secondary" href="/app/billing">Lead search is in Pro</a>{% endif %}
@@ -15,5 +15,5 @@
 {% include 'columns.html' %}
 
 {% if entitled and business.subscription_status == 'cancelled' %}<section class="card cabinet-sec"><h2>Subscription ends {{ business.subscription_ends_at[:10] }}</h2><form method="post" action="/billing/portal"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Manage subscription</button></form></section>{% elif not entitled %}<section class="card cabinet-sec" role="status"><h2>Subscribe to keep the agent running</h2><p class="mut">The agent is paused. Your data is kept. Subscribe to turn outreach back on.</p>{% include 'pay_actions.html' %}</section>{% endif %}
-<p class="mut" style="font-size:12px;margin-top:8px"><a href="/dashboard">Results</a> &middot; <a href="/app/metrics">Metrics</a></p>
+<p class="mut u-fs12 u-mt8"><a href="/dashboard">Results</a> &middot; <a href="/app/metrics">Metrics</a></p>
 {% endblock %}

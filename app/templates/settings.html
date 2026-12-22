@@ -39,7 +39,7 @@
 <div class="cabinet-sec-head"><h2>Industry</h2><p>The agent searches companies that match all three.</p></div>
 <label class="cabinet-fld" id="naics-label">Industry
 <div class="naics-picker" id="naics-picker">
-<button type="button" class="naics-trigger cabinet-inp" id="naics-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="naics-panel" aria-labelledby="naics-label naics-trigger" style="text-align:left;display:flex;align-items:center;justify-content:space-between">{{ naics_label or 'Select your industry' }}</button>
+<button type="button" class="naics-trigger cabinet-inp u-text-left u-flex u-items-center u-justify-between" id="naics-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="naics-panel" aria-labelledby="naics-label naics-trigger">{{ naics_label or 'Select your industry' }}</button>
 <div class="naics-panel" id="naics-panel" hidden>
 <input type="search" id="naics-search" class="cabinet-inp" placeholder="Search by name, e.g. &ldquo;janitorial&rdquo;" autocomplete="off" aria-label="Search industries">
 <div class="naics-results" id="naics-results" hidden></div>
@@ -52,7 +52,7 @@
 
 <div class="cabinet-fld" id="keywords" data-min="{{ keyword_limits[0] }}" data-max="{{ keyword_limits[1] }}" data-limit="{{ keyword_limits[2] }}">
 <span id="keywords-label">Keywords</span>
-<ul class="chips cabinet-chip-row" id="keyword-chips" aria-labelledby="keywords-label" style="list-style:none;margin:0">{% for word in keywords %}<li class="chip cabinet-chip" style="list-style:none"><span>{{ word }}</span><button type="button" class="chip-remove" data-keyword="{{ word }}" aria-label="Remove {{ word }}">×</button></li>{% endfor %}<li class="chip-input-item" style="list-style:none"><input id="add-keyword" class="cabinet-chip-add" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done" placeholder="Add a keyword" aria-label="Add a search keyword" role="combobox" aria-expanded="false" aria-controls="keyword-suggestions" aria-autocomplete="list"><ul class="keyword-suggestions" id="keyword-suggestions" hidden></ul></li></ul>
+<ul class="chips cabinet-chip-row u-no-list u-m0" id="keyword-chips" aria-labelledby="keywords-label">{% for word in keywords %}<li class="chip cabinet-chip u-no-list"><span>{{ word }}</span><button type="button" class="chip-remove" data-keyword="{{ word }}" aria-label="Remove {{ word }}">×</button></li>{% endfor %}<li class="chip-input-item u-no-list"><input id="add-keyword" class="cabinet-chip-add" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done" placeholder="Add a keyword" aria-label="Add a search keyword" role="combobox" aria-expanded="false" aria-controls="keyword-suggestions" aria-autocomplete="list"><ul class="keyword-suggestions" id="keyword-suggestions" hidden></ul></li></ul>
 <button type="submit" id="add-keyword-button" class="secondary" form="business-form">Add</button>
 <p class="cabinet-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose an industry or add your own.</p>
 <input type="hidden" id="keywords-value" name="keywords" form="business-form" value="{{ keywords|join('\n') }}">
@@ -60,7 +60,7 @@
 <span class="cabinet-hint" id="keyword-note" role="status">Up to {{ keyword_limits[2] }} keywords, {{ keyword_limits[0] }}–{{ keyword_limits[1] }} characters each.</span>
 </div>
 
-<label class="cabinet-fld" style="max-width:240px" for="lead-limit">Leads to find and process<input class="cabinet-inp" id="lead-limit" type="number" name="lead_limit" form="business-form" min="1" max="{{ lead_max or 1 }}" step="1" inputmode="numeric" value="{{ business.lead_limit or '' }}"{% if not lead_max %} disabled{% endif %} aria-describedby="lead-hint"></label>
+<label class="cabinet-fld u-maxw240" for="lead-limit">Leads to find and process<input class="cabinet-inp" id="lead-limit" type="number" name="lead_limit" form="business-form" min="1" max="{{ lead_max or 1 }}" step="1" inputmode="numeric" value="{{ business.lead_limit or '' }}"{% if not lead_max %} disabled{% endif %} aria-describedby="lead-hint"></label>
 <span class="cabinet-hint" id="lead-hint">{% if lead_max %}A whole number from 1 to {{ lead_max }}.{% else %}Lead search is included in Pro{% endif %}</span>
 </section>
 
@@ -83,8 +83,8 @@
 {% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Outlook / Microsoft 365</button></form>{% endif %}
 {% else %}
 <div class="cabinet-providers">
-<form method="post" action="/app/settings/gmail/connect" style="display:contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span></button></form>
-{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect" style="display:contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>{% endif %}
+<form method="post" action="/app/settings/gmail/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span></button></form>
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>{% endif %}
 <a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/yahoo.svg" alt="" width="30" height="30"></span><span>Yahoo</span></a>
 <a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/icloud.svg" alt="" width="30" height="30"></span><span>iCloud</span></a>
 <a class="cabinet-provider" href="#other-email-form"><span class="cabinet-provider-logo"><img src="/static/img/providers/zoho.svg" alt="" width="30" height="30"></span><span>Zoho</span></a>
@@ -95,14 +95,14 @@
 <form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
 <label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
-<details style="grid-column:1/-1"><summary class="cabinet-hint">Unrecognized address? Set the mail server yourself (for "Other")</summary>
-<div class="cabinet-two" style="margin-top:10px">
+<details class="u-grid-span"><summary class="cabinet-hint">Unrecognized address? Set the mail server yourself (for "Other")</summary>
+<div class="cabinet-two u-mt10">
 <label class="cabinet-fld">SMTP host<input class="cabinet-inp" name="other_smtp_host" autocomplete="off"></label>
 <label class="cabinet-fld">SMTP port<input class="cabinet-inp" type="number" name="other_smtp_port" placeholder="587" autocomplete="off"></label>
 <label class="cabinet-fld">IMAP host<input class="cabinet-inp" name="other_imap_host" autocomplete="off"></label>
 <label class="cabinet-fld">IMAP port<input class="cabinet-inp" type="number" name="other_imap_port" placeholder="993" autocomplete="off"></label>
 </div></details>
-<button type="submit" style="grid-column:1/-1">Connect</button>
+<button type="submit" class="u-grid-span">Connect</button>
 </form>
 <p class="cabinet-hint">Where to get an app password: Yahoo &mdash; Settings &rarr; Security &rarr; App passwords. iCloud &mdash; Settings &rarr; Security &rarr; App passwords. Zoho &mdash; Settings &rarr; Security &rarr; App passwords.</p>
 </div>
@@ -120,7 +120,7 @@
 {% if not google_configured %}<p class="cabinet-hint">Google Calendar is not configured on this server.</p>
 {% elif not business.calendar_connected %}
 <div class="cabinet-providers">
-<form method="post" action="/app/settings/calendar/connect" style="display:contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span></button></form>
+<form method="post" action="/app/settings/calendar/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span></button></form>
 <button type="button" class="cabinet-provider" disabled><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span><span class="cabinet-hint">Coming soon</span></button>
 <button type="button" class="cabinet-provider" disabled><span class="cabinet-provider-logo"><img src="/static/img/providers/apple.svg" alt="" width="30" height="30"></span><span>Apple</span><span class="cabinet-hint">Coming soon</span></button>
 <button type="button" class="cabinet-provider" disabled><span class="cabinet-provider-logo"><img src="/static/img/providers/calendly.svg" alt="" width="30" height="30"></span><span>Calendly</span><span class="cabinet-hint">Coming soon</span></button>
@@ -150,7 +150,7 @@
 <section id="first" class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>First email</h2><p>What a new lead receives first. The agent adapts it to each company.</p></div>
 {% set welcome_text = business.welcome_email or '' %}{% include 'welcome_box.html' %}
-<div style="display:flex;gap:8px">
+<div class="u-flex u-gap8">
 <button type="button" class="secondary help-write" hx-post="/app/settings/welcome-draft" hx-include="#welcome-email, #naics-code, #keywords-value, #business-form [name=csrf]" hx-target="#welcome-box" hx-swap="outerHTML">Help me write</button>
 <button type="submit" form="business-form" formaction="/app/settings/welcome-test" formmethod="post" class="secondary">Send me a test</button>
 </div>
@@ -161,27 +161,27 @@
 {% if material_error %}<p class="cabinet-hint" role="alert">{{ material_error }}</p>{% endif %}
 <div class="cabinet-drop">
 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#958f83" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
-<div style="display:flex;flex-direction:column;gap:2px;flex:1"><span style="font-size:14px;font-weight:600">PDF, Word, Excel, CSV or images, up to 10&nbsp;MB</span>
-<form method="post" action="/app/settings/materials/upload" enctype="multipart/form-data" style="display:flex;gap:8px;margin-top:6px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg" required><button type="submit" class="secondary">Browse &amp; upload</button></form>
+<div class="u-col u-gap2 u-flex1"><span class="u-strong">PDF, Word, Excel, CSV or images, up to 10&nbsp;MB</span>
+<form method="post" action="/app/settings/materials/upload" enctype="multipart/form-data" class="u-flex u-gap8 u-mt6"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg" required><button type="submit" class="secondary">Browse &amp; upload</button></form>
 </div>
-<details><summary class="secondary" style="height:36px;display:inline-flex;align-items:center;padding:0 16px;border-radius:8px;background:var(--chip);cursor:pointer;list-style:none">Add a link</summary>
-<form method="post" action="/app/settings/materials/link" style="margin-top:10px;display:flex;gap:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="url" class="cabinet-inp" name="url" placeholder="https://" maxlength="500" required><button type="submit" class="secondary">Add</button></form>
+<details><summary class="secondary">Add a link</summary>
+<form method="post" action="/app/settings/materials/link" class="u-mt10 u-flex u-gap8"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="url" class="cabinet-inp" name="url" placeholder="https://" maxlength="500" required><button type="submit" class="secondary">Add</button></form>
 </details>
 </div>
 {% if materials %}
-<div style="display:flex;flex-direction:column;gap:2px">
-{% for m in materials %}<div class="cabinet-doc-row"><span class="cabinet-doc-icon">{{ (m.filename or m.url).rsplit('.', 1)[-1][:4]|upper }}</span><div style="display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">{{ m.filename or m.url }}</span><span class="cabinet-hint">{% if m.status == 'extracted' %}{{ m.fact_count }} fact{{ '' if m.fact_count == 1 else 's' }} found{% elif m.status == 'failed' %}{{ m.error }}{% else %}processing{% endif %}</span></div>
-<form method="post" action="/app/settings/materials/{{ m.id }}/delete" style="margin-left:auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary" style="height:32px">Remove</button></form>
+<div class="u-col u-gap2">
+{% for m in materials %}<div class="cabinet-doc-row"><span class="cabinet-doc-icon">{{ (m.filename or m.url).rsplit('.', 1)[-1][:4]|upper }}</span><div class="u-col"><span class="u-strong">{{ m.filename or m.url }}</span><span class="cabinet-hint">{% if m.status == 'extracted' %}{{ m.fact_count }} fact{{ '' if m.fact_count == 1 else 's' }} found{% elif m.status == 'failed' %}{{ m.error }}{% else %}processing{% endif %}</span></div>
+<form method="post" action="/app/settings/materials/{{ m.id }}/delete" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary u-h32">Remove</button></form>
 </div>{% endfor %}
 </div>
 {% endif %}
 {% if company_facts %}
-<div style="display:flex;flex-direction:column;gap:2px">
+<div class="u-col u-gap2">
 <div class="cabinet-lab">What the agent learned from them</div>
 {% for f in company_facts %}
 <div class="cabinet-fact-row">
 <span class="cabinet-fact-key">{{ f.category_label }}<br><span class="cabinet-hint fact-source">{{ f.source or 'Added manually' }}</span></span>
-<form method="post" action="/app/settings/facts/{{ f.id }}/update" class="fact-form" style="flex:1"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" action="/app/settings/facts/{{ f.id }}/update" class="fact-form u-flex1"><input type="hidden" name="csrf" value="{{ csrf }}">
 <textarea name="answer" class="fact-text cabinet-inp" maxlength="2000" rows="1" aria-label="Edit {{ f.category_label }}">{{ f.answer }}</textarea>
 <button type="submit" class="secondary fact-save" hidden>Save</button>
 </form>
