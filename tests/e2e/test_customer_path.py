@@ -139,10 +139,6 @@ def test_customer_path(monkeypatch, tmp_path):
 
         outreach._SETTINGS = settings
         def fake_llm(system, user, *, schema=None, web_search=False, max_uses=5, purpose, business_id=None, **_):
-            if purpose == 'sales_analysis':
-                return {'problem': 'Slow lead follow-up', 'desired_outcome': 'Faster qualified replies',
-                        'objection': '', 'objection_cause': '', 'ready': True,
-                        'hostile': False, 'requires_human': False}
             return {'body': 'That makes sense. I can help with the next step.'}
         monkeypatch.setattr(llm, 'ask', fake_llm)
 
@@ -151,11 +147,12 @@ def test_customer_path(monkeypatch, tmp_path):
         alice = next(person for person in people if person['email'] == 'alice@example.com')
         first = next(message for message in sent if message['To'] == 'alice@example.com')
 
-        # Establish the IMAP cursor, then receive two customer messages. The
-        # governed sequence is confirm_need followed by offer.
+        # Establish the IMAP cursor, then receive three customer messages. The
+        # governed sequence is ask_discovery, confirm_need, then offer.
         assert outreach.poll_replies(bid) == 0
         for uid, text in ((1, 'Yes, slow follow-up is exactly the problem.'),
-                          (2, 'Confirmed. Please send the offer and payment details.')):
+                          (2, 'Timing matters most, we need this live fast.'),
+                          (3, "Sounds great, let's move forward with this.")):
             reply = EmailMessage()
             reply['From'] = 'Alice Buyer <alice@example.com>'
             reply['To'] = 'sales@yahoo.com'
@@ -168,7 +165,7 @@ def test_customer_path(monkeypatch, tmp_path):
 
         with connect(settings.db_path) as db:
             assert db.execute('SELECT stage FROM people WHERE id=?', (alice['id'],)).fetchone()[0] == 'offer_made'
-            assert db.execute("SELECT count(*) FROM messages WHERE person_id=? AND direction='in'", (alice['id'],)).fetchone()[0] == 2
+            assert db.execute("SELECT count(*) FROM messages WHERE person_id=? AND direction='in'", (alice['id'],)).fetchone()[0] == 3
             assert db.execute("SELECT count(*) FROM messages WHERE person_id=? AND move='offer'", (alice['id'],)).fetchone()[0] == 1
 
         assert submit(client, '/app', '/app/people/' + alice['id'] + '/payment', confirm='yes').status_code == 200

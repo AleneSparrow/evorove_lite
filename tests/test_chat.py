@@ -159,9 +159,6 @@ def test_reply_reaches_the_model_without_patching_reply_fn(client, settings, mon
 
     def fake_ask(system, user, *, schema=None, purpose, business_id=None, **kwargs):
         calls.append({"purpose": purpose, "business_id": business_id})
-        if purpose == "sales_analysis":
-            return dict(outreach.ANALYSIS_FIELDS, problem="missed calls",
-                        desired_outcome="same-day callbacks")
         return {"body": "Happy to start with one location."}
 
     monkeypatch.setattr(llm, "ask", fake_ask)
@@ -171,7 +168,9 @@ def test_reply_reaches_the_model_without_patching_reply_fn(client, settings, mon
     assert response.status_code == 200
     assert "Happy to start with one location." in response.text
     assert calls and all(item["business_id"] == business["id"] for item in calls)
-    assert {item["purpose"] for item in calls} >= {"sales_analysis", "sales_reply"}
+    # No fact backs this question's template, so the model writes the reply
+    # itself -- rules classify, there is no separate analysis call anymore.
+    assert {item["purpose"] for item in calls} >= {"sales_reply_fallback"}
     rows = messages(settings)
     assert rows[0]["direction"] == "in" and rows[0]["reply_processed"] == 1
     assert rows[1]["direction"] == "out"
@@ -468,6 +467,9 @@ def test_chat_hides_booking_when_the_calendar_is_not_connected(client, settings,
     business, person, token = open_chat(settings, client)
     monkeypatch.setattr(llm, "ask", _meeting_ask)
     monkeypatch.setattr(chat, "PERSON_GAP", timedelta(0))
+    # No calendar and an explicit call/meeting request is a handoff (same as
+    # a letter, per reply_rules) -- that handoff still needs somewhere to go.
+    monkeypatch.setattr("app.notify.system_email", lambda *a, **k: True)
     add_message(settings, person["id"], "out", "So I have it right?", move="confirm_need")
     page = client.get("/c/" + token)
     sig = re.search('name="sig" value="([^"]+)"', page.text)[1]
