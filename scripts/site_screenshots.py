@@ -1,6 +1,6 @@
-"""Step 8 of the site-complete work: screenshots of the finished CRM,
-Contacts, Conversations and Settings pages, plus the landing page's Pro
-plan card, at 1440 and 375 widths -- docs/screenshots/site-*.png.
+"""2026-12 redesign: screenshots of the finished CRM, Contacts,
+Conversations, Settings, Account and Plans pages, plus the landing
+page's Pro plan card, at 1440 and 375 widths -- docs/screenshots/site-*.png.
 
 Not part of make test. Run: .venv/bin/python scripts/site_screenshots.py
 """
@@ -114,22 +114,29 @@ def capture():
                     page.screenshot(path=str(OUTPUT / f'site-conversations-thread-{label}.png'), full_page=True)
 
                     page.goto(base + '/app/settings')
+                    page.screenshot(path=str(OUTPUT / f'site-settings-{label}.png'), full_page=True)
                     page.fill('#add-keyword', 'plumbing')
                     page.wait_for_selector('#keyword-suggestions:not([hidden])')
                     page.wait_for_timeout(200)
-                    page.locator('#niche-and-search').screenshot(path=str(OUTPUT / f'site-settings-industry-{label}.png'))
+                    page.locator('#industry').screenshot(path=str(OUTPUT / f'site-settings-industry-{label}.png'))
 
                     page.goto(base + '/app/settings')
                     page.locator('#your-mailbox').screenshot(path=str(OUTPUT / f'site-settings-mailbox-{label}.png'))
 
                     upload_file = Path(tmp) / 'price-list.txt'
                     upload_file.write_text('We offer a 90-day guarantee on every visit.')
-                    page.set_input_files('#material-file', str(upload_file))
-                    page.get_by_role('button', name='Upload', exact=True).click()
-                    page.wait_for_url('**/app/settings*materials*')
+                    page.set_input_files('input[name="file"]', str(upload_file))
+                    page.get_by_role('button', name='Browse & upload', exact=True).click()
+                    page.wait_for_url('**/app/settings*material*')
                     page.wait_for_timeout(200)
-                    page.locator('#your-materials').screenshot(
+                    page.locator('#docs').screenshot(
                         path=str(OUTPUT / f'site-settings-materials-{label}.png'))
+
+                    page.goto(base + '/account')
+                    page.screenshot(path=str(OUTPUT / f'site-account-{label}.png'), full_page=True)
+
+                    page.goto(base + '/app/billing')
+                    page.screenshot(path=str(OUTPUT / f'site-billing-{label}.png'), full_page=True)
 
                     page.goto(base + '/')
                     page.locator('.price-card.featured').scroll_into_view_if_needed()
