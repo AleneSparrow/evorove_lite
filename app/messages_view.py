@@ -23,7 +23,7 @@ def _label(row):
             or (row['name'] or '').strip() or people_card.shown_email(row['email']) or 'Unknown')
 
 
-def dialogues(settings, business_id, query=''):
+def dialogues(settings, business_id, query='', moment=None):
     """List of every person who has at least one message, most-recently-opened dialogue
     first; a dialogue never opened yet sorts by its last message instead."""
     with connect(settings.db_path) as db:
@@ -44,7 +44,8 @@ def dialogues(settings, business_id, query=''):
         preview = strip_footer(row['last_body']).strip().replace('\n', ' ')
         out.append({
             'id': row['id'], 'company': label, 'contact': (row['name'] or '').strip(),
-            'preview': preview[:PREVIEW_LEN], 'last_at': row['last_at'], 'unread': bool(row['unread']),
+            'preview': preview[:PREVIEW_LEN], 'last_at': board.human_date(row['last_at'], settings, moment),
+            'unread': bool(row['unread']),
         })
     return out
 
@@ -85,7 +86,7 @@ def _message_url(message, fallback):
     return fallback
 
 
-def thread(settings, business_id, person_id):
+def thread(settings, business_id, person_id, moment=None):
     """Also records this as the dialogue's most recent open, for dialogues() to sort by,
     and marks its inbound messages seen."""
     with connect(settings.db_path) as db:
@@ -99,8 +100,8 @@ def thread(settings, business_id, person_id):
                    (now(), person_id))
         db.execute('UPDATE people SET messages_opened_at=? WHERE id=?', (now(), person_id))
     mailbox_url = _mailbox_url(rows)
-    messages = [{**row, 'body': strip_footer(row['body']), 'mailbox_url': _message_url(row, mailbox_url)}
-                for row in rows]
+    messages = [{**row, 'body': strip_footer(row['body']), 'mailbox_url': _message_url(row, mailbox_url),
+                'created_at': board.human_date(row['created_at'], settings, moment)} for row in rows]
     return {
         'person': {'id': person['id'], 'company': _label(person), 'name': person['name'],
                    'email': people_card.shown_email(person['email'])},

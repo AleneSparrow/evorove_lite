@@ -194,3 +194,41 @@ def test_conversations_clicking_a_message_links_to_it_in_the_mailbox(client, set
     without_link = client.get('/app/conversations/no-link').text
     assert 'mail.google.com' not in without_link
     assert 'IMAP/SMTP' in without_link
+
+
+# --- human dates, live search, no stray chrome -------------------------------------------
+
+def test_human_date_today_this_year_and_earlier(settings):
+    from app import board
+    settings.values['TIMEZONE_OWNER'] = 'America/New_York'
+    moment = datetime(2026, 12, 22, 20, 4, tzinfo=timezone.utc)  # 15:04 Eastern
+    assert board.human_date(moment.isoformat(), settings, moment) == '15:04'
+    earlier_today = datetime(2026, 12, 22, 13, 2, tzinfo=timezone.utc).isoformat()  # 08:02 Eastern
+    assert board.human_date(earlier_today, settings, moment) == '08:02'
+    this_year = datetime(2026, 3, 5, 17, 0, tzinfo=timezone.utc).isoformat()
+    assert board.human_date(this_year, settings, moment) == 'Mar 5, 12:00'
+    earlier_year = datetime(2025, 12, 22, 17, 0, tzinfo=timezone.utc).isoformat()
+    assert board.human_date(earlier_year, settings, moment) == 'Dec 22, 2025'
+
+
+def test_conversations_dates_are_human_not_raw_iso(client, settings):
+    signup(client)
+    activate(settings)
+    bid = business(settings)['id']
+    with connect(settings.db_path) as db:
+        add_person(db, bid, 'p1')
+        add_message(db, 'p1', 'm1', 'out', 'Hello there', '2024-01-05T09:30:00+00:00', seen_at=ago(1))
+    page = client.get('/app/conversations').text
+    assert '2024-01-05T09:30:00' not in page and 'Jan 5, 2024' in page
+    thread = client.get('/app/conversations/p1').text
+    assert '2024-01-05T09:30:00' not in thread and 'Jan 5, 2024' in thread
+
+
+def test_conversations_search_is_live_and_has_no_stray_chrome(client, settings):
+    signup(client)
+    activate(settings)
+    page = client.get('/app/conversations').text
+    assert 'hx-trigger="keyup changed delay:300ms, search"' in page
+    assert 'hx-target="#dialogue-list"' in page and 'hx-select="#dialogue-list"' in page
+    assert 'Back to board' not in page
+    assert 'Every reply, in one place' not in page

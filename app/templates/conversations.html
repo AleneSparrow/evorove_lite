@@ -1,10 +1,9 @@
 {% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Conversations · Evorove{% endblock %}{% block content %}
 <div class="conversations-page">
-<p class="eyebrow">Every reply, in one place.</p>
-<h1>Conversations</h1>
 <div class="conversations-layout">
 <div class="conversations-list-pane">
-<form method="get" action="/app/conversations" class="message-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/conversations">Clear</a>{% endif %}</form>
+<form method="get" action="/app/conversations" class="message-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200" hx-get="/app/conversations" hx-trigger="keyup changed delay:300ms, search" hx-target="#dialogue-list" hx-select="#dialogue-list" hx-swap="outerHTML" hx-push-url="true"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/conversations">Clear</a>{% endif %}</form>
+<div id="dialogue-list">
 {% if dialogues %}
 <ul class="dialogue-list">
 {% for item in dialogues %}
@@ -20,6 +19,7 @@
 <p class="empty">No conversations yet. They appear here once the agent writes to a lead.</p>
 {% endif %}
 </div>
+</div>
 <div class="conversations-thread-pane">{% if thread_person %}<h2>{{ thread_person.company }}</h2><p class="muted">{{ thread_person.name or thread_person.email }}{% if thread_person.email and thread_person.name %} · {{ thread_person.email }}{% endif %}</p>
 <section class="chat-thread">
 {% for message in messages %}
@@ -31,6 +31,5 @@
 {% if not mailbox_url %}<p class="field-hint">Connected over IMAP/SMTP — check that mailbox directly to see this thread there.</p>{% endif %}
 {% endif %}</div>
 </div>
-<a href="/app">Back to board</a>
 </div>
 {% endblock %}
