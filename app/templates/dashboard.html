@@ -1,6 +1,6 @@
-{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Results · Evorove{% endblock %}{% block content %}
-<div class="page-heading"><div><p class="eyebrow hot">Results</p><h1>{{ business.name }}</h1><p class="muted">How many people you added, who replied, and what turned into money.</p></div>
-<nav class="results-periods" aria-label="Period">{% for key, label in periods %}<a href="/dashboard?period={{ key }}" {% if period == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav></div>
+{% extends 'app_frame.html' %}{% block title %}Results{% endblock %}{% block content %}
+<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Results</h1><span class="mut">How many people you added, who replied, and what turned into money.</span></div></div>
+<nav class="results-periods" aria-label="Period">{% for key, label in periods %}<a href="/dashboard?period={{ key }}" {% if period == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% if empty %}
 <section class="results-empty" role="status"><p>No activity yet. Add contacts to get started.</p><a class="button" href="/app/base">Add contacts</a></section>
 {% else %}

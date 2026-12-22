@@ -1,2 +1,4 @@
-{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Plans and subscription · Evorove{% endblock %}{% block content %}<p class="eyebrow">Plans and subscription</p><h1>The right plan for your pipeline.</h1><p>Current plan: {{ business.plan or 'Not selected' }}{% if business.paid_until %} · paid until {{ business.paid_until[:10] }}{% elif business.trial_ends_at %} · trial until {{ business.trial_ends_at[:10] }}{% endif %}</p>{% include 'pricing_cards.html' %}
-<a href="/app">Back to board</a>{% endblock %}
+{% extends 'app_frame.html' %}{% block title %}Plans & billing{% endblock %}{% block content %}
+<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Plans & billing</h1><span class="mut">Current plan: {{ business.plan or 'Not selected' }}{% if business.paid_until %} &middot; paid until {{ business.paid_until[:10] }}{% elif business.trial_ends_at %} &middot; trial until {{ business.trial_ends_at[:10] }}{% endif %}</span></div></div>
+{% include 'pricing_cards.html' %}
+{% endblock %}
