@@ -2,14 +2,13 @@
 <div class="conversations-page">
 <div class="conversations-layout">
 <div class="conversations-list-pane">
-<form method="get" action="/app/conversations" class="message-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200" hx-get="/app/conversations" hx-trigger="keyup changed delay:300ms, search" hx-target="#dialogue-list" hx-select="#dialogue-list" hx-swap="outerHTML" hx-push-url="true"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/conversations">Clear</a>{% endif %}</form>
+<form method="get" action="/app/conversations" class="message-search"><input type="text" name="q" value="{{ query }}" placeholder="Search by name or company" maxlength="200" hx-get="/app/conversations" hx-trigger="keyup changed delay:250ms, search" hx-target="#dialogue-list" hx-select="#dialogue-list" hx-swap="outerHTML" hx-push-url="true">{% if query %}<a class="secondary button" href="/app/conversations">Clear</a>{% endif %}</form>
 <div id="dialogue-list">
 {% if dialogues %}
 <ul class="dialogue-list">
 {% for item in dialogues %}
 <li class="dialogue-row{% if item.unread %} unread{% endif %}{% if item.id == selected_id %} active{% endif %}"><a href="/app/conversations/{{ item.id|urlencode }}{% if query %}?q={{ query|urlencode }}{% endif %}">
-<strong>{{ item.company }}</strong>{% if item.contact %}<span class="dialogue-contact"> · {{ item.contact }}</span>{% endif %}
-{% if item.unread %}<span class="badge-new">New reply</span>{% endif %}
+{% if item.unread %}<span class="unread-dot" aria-hidden="true"></span>{% endif %}{% if item.unread %}<strong>{{ item.company }}</strong>{% else %}{{ item.company }}{% endif %}{% if item.contact %}<span class="dialogue-contact"> · {{ item.contact }}</span>{% endif %}
 <p class="dialogue-preview">{{ item.preview }}</p>
 <time>{{ item.last_at }}</time>
 </a></li>
@@ -28,7 +27,6 @@
 <p class="empty">No messages yet.</p>
 {% endfor %}
 </section>
-{% if not mailbox_url %}<p class="field-hint">Connected over IMAP/SMTP — check that mailbox directly to see this thread there.</p>{% endif %}
 {% endif %}</div>
 </div>
 </div>

@@ -141,7 +141,7 @@ def test_conversations_unread_badge_in_list(client, settings):
         add_person(db, bid, 'p1')
         add_message(db, 'p1', 'm1', 'in', 'A fresh reply', ago(1))  # unseen
     page = client.get('/app/conversations').text
-    assert 'badge-new' in page and 'New reply' in page
+    assert 'unread-dot' in page and 'class="dialogue-row unread' in page
 
 
 # --- the thread pane ---------------------------------------------------------------------------
@@ -160,7 +160,7 @@ def test_conversations_thread_strips_footer_shows_subject_once_and_marks_seen(cl
     assert 'Unsubscribe' not in page
     assert page.count('A quick question') == 1
     assert 'message out' in page and 'message in' in page
-    assert client.get('/app/conversations').text.find('badge-new') == -1  # viewing marked it seen
+    assert client.get('/app/conversations').text.find('unread-dot') == -1  # viewing marked it seen
     with connect(settings.db_path) as db:
         row = db.execute("SELECT seen_at FROM messages WHERE id='m2'").fetchone()
     assert row['seen_at'] is not None
@@ -193,7 +193,6 @@ def test_conversations_clicking_a_message_links_to_it_in_the_mailbox(client, set
         'href="https://mail.google.com/mail/u/0/#all/thread-abc"')
     without_link = client.get('/app/conversations/no-link').text
     assert 'mail.google.com' not in without_link
-    assert 'IMAP/SMTP' in without_link
 
 
 # --- human dates, live search, no stray chrome -------------------------------------------
@@ -228,7 +227,9 @@ def test_conversations_search_is_live_and_has_no_stray_chrome(client, settings):
     signup(client)
     activate(settings)
     page = client.get('/app/conversations').text
-    assert 'hx-trigger="keyup changed delay:300ms, search"' in page
+    assert 'hx-trigger="keyup changed delay:250ms, search"' in page
     assert 'hx-target="#dialogue-list"' in page and 'hx-select="#dialogue-list"' in page
     assert 'Back to board' not in page
     assert 'Every reply, in one place' not in page
+    assert '<button>Search</button>' not in page
+    assert 'placeholder="Search by name or company"' in page

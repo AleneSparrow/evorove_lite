@@ -1,8 +1,10 @@
 {% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}{{ stage_title }} · Evorove{% endblock %}{% block body_class %}fullscreen-table{% endblock %}{% block content %}
 <div class="table-overlay" role="dialog" aria-modal="true" aria-label="{{ stage_title }}">
 <div class="table-overlay-head"><h1>{{ stage_title }} <span class="leads-total">{{ total }}</span></h1><a class="table-close" href="/app" aria-label="Close">&times;</a></div>
-<form method="get" class="message-search table-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/stage/{{ stage }}">Clear</a>{% endif %}</form>
+<div id="stage-results">
+<form method="get" action="/app/stage/{{ stage }}" class="message-search table-search"><input type="text" name="q" value="{{ query }}" placeholder="Search by name or company" maxlength="200" hx-get="/app/stage/{{ stage }}" hx-trigger="keyup changed delay:250ms, search" hx-target="#stage-results" hx-select="#stage-results" hx-swap="outerHTML" hx-push-url="true">{% if query %}<a class="secondary button" href="/app/stage/{{ stage }}">Clear</a>{% endif %}</form>
 {% set base_href = '/app/stage/' + stage %}{% set empty_text = 'No one here yet.' %}{% include 'people_table.html' %}
+</div>
 </div>
 <script src="/static/table_overlay.js" defer></script>
 {% endblock %}

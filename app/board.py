@@ -130,6 +130,24 @@ def human_date(value, settings, moment=None):
     return f'{local.strftime("%b")} {local.day}, {local.year}'
 
 
+def human_day(value, settings, moment=None):
+    """"Dec 22" in the current year, "Dec 22, 2025" otherwise -- a bare
+    date (no time), for compact rows like the Settings missing-facts list."""
+    from . import guards
+    try:
+        stamp = datetime.fromisoformat((value or '').replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        return ''
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    zone = ZoneInfo(settings.get('TIMEZONE_OWNER', guards.DEFAULT_OWNER_ZONE))
+    local = stamp.astimezone(zone)
+    today = (moment or datetime.now(timezone.utc)).astimezone(zone)
+    if local.year == today.year:
+        return f'{local.strftime("%b")} {local.day}'
+    return f'{local.strftime("%b")} {local.day}, {local.year}'
+
+
 def people_table(settings, business_id, *, stage=None, query='', sort='last_action', direction='desc',
                  page=1, moment=None):
     """A sortable, searchable, paginated table of people: one stage's own

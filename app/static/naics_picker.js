@@ -108,10 +108,15 @@
       .catch(function () { results.textContent = "Search failed."; });
   }
 
+  function parentFromPath(path) {
+    var parts = (path || "").split(" \u2192 ");
+    return parts.length >= 2 ? parts[parts.length - 2] : "";
+  }
+
   function choose(code, path, title) {
     hidden.value = code;
-    trigger.textContent = path || title;
-    if (hint) hint.textContent = path || title;
+    trigger.textContent = title;
+    if (hint) hint.textContent = parentFromPath(path);
     close();
     trigger.focus();
     picker.dispatchEvent(new CustomEvent("naics:change", {detail: {code: code, path: path, title: title}}));

@@ -655,7 +655,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         return render(request, 'settings.html', **extra,
                       naics_code=raw['niche'] or '',
                       naics_label=chosen_naics['label'] if chosen_naics else '',
-                      naics_path=naics.path_label(raw['niche']) if raw['niche'] else '',
+                      naics_parent=naics.parent_label(raw['niche']) if raw['niche'] else '',
                       keywords=business_setup.stored_keywords(raw),
                       keyword_limits=(business_setup.KEYWORD_MIN, business_setup.KEYWORD_MAX, business_setup.MAX_KEYWORDS),
                       lead_max=business_setup.lead_limit_max(raw, s),

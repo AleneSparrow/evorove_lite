@@ -22,7 +22,9 @@
 
 <details class="csv-import"><summary>Import CSV</summary><p class="field-hint">UTF-8 CSV, up to 1000 rows. Columns: <code>{{ columns|join(', ') }}</code>. Only <code>email</code> is required; older exports with a <code>note</code> column still work.</p><form method="post" enctype="multipart/form-data" action="/app/base/csv"><input type="hidden" name="csrf" value="{{ csrf }}"><label>CSV file<input type="file" name="csv" accept=".csv,text/csv" required></label><button>Import CSV</button></form></details>
 
-<form method="get" action="/app/base" class="message-search table-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/base">Clear</a>{% endif %}</form>
+<div id="contacts-results">
+<form method="get" action="/app/base" class="message-search table-search"><input type="text" name="q" value="{{ query }}" placeholder="Search by name or company" maxlength="200" hx-get="/app/base" hx-trigger="keyup changed delay:250ms, search" hx-target="#contacts-results" hx-select="#contacts-results" hx-swap="outerHTML" hx-push-url="true">{% if query %}<a class="secondary button" href="/app/base">Clear</a>{% endif %}</form>
 {% set base_href = '/app/base' %}{% set empty_text = 'No contacts yet.' %}{% include 'people_table.html' %}
+</div>
 </div>
 {% endblock %}

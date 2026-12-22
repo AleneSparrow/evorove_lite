@@ -62,13 +62,15 @@ def test_naics_tree_and_search_are_served_for_the_picker(client):
     assert client.get('/app/settings/naics/search', params={'q': ''}).json() == []
 
 
-def test_choosing_an_industry_saves_the_6_digit_code_and_renders_its_path(client, settings):
+def test_choosing_an_industry_saves_the_6_digit_code_and_renders_its_leaf_label(client, settings):
     signup(client)
     assert save(client, niche=JANITORIAL, keywords='office cleaning').status_code == 303
     assert business(settings)['niche'] == JANITORIAL
     page = client.get('/app/settings').text
     assert 'value="' + JANITORIAL + '"' in page
-    assert business_setup.naics.path_label(JANITORIAL) in page
+    assert '>Janitorial Services<' in page  # leaf only, not the full parent chain
+    assert business_setup.naics.path_label(JANITORIAL) not in page
+    assert business_setup.naics.parent_label(JANITORIAL) in page  # one small-font parent line
 
 
 def test_an_industry_must_be_a_real_6_digit_leaf_code(client, settings):

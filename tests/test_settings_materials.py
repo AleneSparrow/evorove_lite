@@ -21,7 +21,7 @@ def test_uploading_a_file_extracts_facts_and_lists_them(client, settings, monkey
     assert response.status_code == 303
     assert response.headers['location'] == '/app/settings?material=added#your-materials'
     page = client.get('/app/settings').text
-    assert 'terms.txt' in page and 'facts found' in page
+    assert 'terms.txt' in page and 'terms.txt · 1 fact' in page
     assert 'We carry $2M general liability insurance.' in page
     assert 'Licenses &amp; insurance' in page
 
@@ -46,7 +46,7 @@ def test_adding_a_link_extracts_facts(client, settings, monkeypatch):
     response = client.post('/app/settings/materials/link', data={'csrf': token, 'url': 'https://acme.example/terms'})
     assert response.status_code == 303
     page = client.get('/app/settings').text
-    assert 'https://acme.example/terms' in page and 'facts found' in page
+    assert 'https://acme.example/terms' in page and '· 1 fact' in page
 
 
 def test_owner_can_edit_and_delete_a_fact_from_settings(client, settings, monkeypatch):
@@ -74,3 +74,6 @@ def test_missing_facts_show_on_the_settings_page(client, settings):
     facts.log_missing(settings, bid, None, 'guarantees')
     page = client.get('/app/settings').text
     assert 'Guarantees' in page and 'Missing facts' in page
+    from app import board
+    today = board.human_day(facts.list_missing(settings, bid)[0]['created_at'], settings)
+    assert today in page

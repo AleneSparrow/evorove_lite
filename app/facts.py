@@ -163,8 +163,12 @@ def extract(settings, business_id, material_id, *, llm=None):
 
 def list_materials(settings, business_id):
     with connect(settings.db_path) as db:
-        return [dict(row) for row in db.execute(
+        rows = [dict(row) for row in db.execute(
             'SELECT * FROM materials WHERE business_id=? ORDER BY created_at DESC', (business_id,))]
+        for row in rows:
+            row['fact_count'] = db.execute(
+                'SELECT COUNT(*) AS n FROM company_facts WHERE material_id=?', (row['id'],)).fetchone()['n']
+    return rows
 
 
 def list_facts(settings, business_id):
@@ -222,9 +226,11 @@ def _asked_by(db, person_id):
 
 
 def list_missing(settings, business_id):
+    from . import board
     with connect(settings.db_path) as db:
         rows = [dict(row) for row in db.execute(
             'SELECT * FROM missing_facts WHERE business_id=? ORDER BY created_at DESC LIMIT 50', (business_id,))]
     for row in rows:
         row['category_label'] = CATEGORY_LABELS.get(row['category'], row['category'])
+        row['asked_date'] = board.human_day(row['created_at'], settings)
     return rows

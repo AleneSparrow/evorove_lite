@@ -44,6 +44,14 @@ def path_label(code):
     return " → ".join(item["title"] for item in path_for(code))
 
 
+def parent_label(code):
+    """The immediate parent's title alone (e.g. "Services to Buildings and
+    Dwellings" for a Janitorial Services leaf) -- the chosen industry's own
+    field shows only the leaf; this is the one extra line of context."""
+    chain = path_for(code)
+    return chain[-2]["title"] if len(chain) >= 2 else ""
+
+
 def search(query, limit=40):
     needle = " ".join((query or "").casefold().split())
     if not needle:
