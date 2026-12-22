@@ -124,15 +124,18 @@ def lead_limit_max(business, settings):
 def form_values(settings, business, fields):
     """Validated column values from the Business setup form. Raises 400 on bad input."""
     values = {key: (fields.get(key) or '').strip() for key in
-              ('postal_address', 'sender_name', 'company_phone', 'company_email', 'company_website')}
+              ('postal_address', 'sender_name', 'company_phone', 'company_website')}
+    if 'name' in fields:
+        name = (fields.get('name') or '').strip()
+        if not 1 <= len(name) <= 200:
+            raise HTTPException(400, 'Enter a business name (up to 200 characters)')
+        values['name'] = name
     if values['postal_address'] and not POSTAL_MIN <= len(values['postal_address']) <= POSTAL_MAX:
         raise HTTPException(400, f'Mailing address must contain {POSTAL_MIN}–{POSTAL_MAX} characters')
     if len(values['sender_name']) > 120:
         raise HTTPException(400, 'Sender name is too long')
     if values['company_phone'] and not PHONE_RE.fullmatch(values['company_phone']):
         raise HTTPException(400, 'Enter a valid phone number')
-    if values['company_email'] and (len(values['company_email']) > 254 or not EMAIL_RE.match(values['company_email'])):
-        raise HTTPException(400, 'Enter a valid company email')
     if values['company_website']:
         from urllib.parse import urlparse
         site = values['company_website']
@@ -170,11 +173,17 @@ def form_values(settings, business, fields):
             values['lead_limit'] = number
         else:
             values['lead_limit'] = None
-    values['price_rule'] = parse_price_rule(fields)
-    service_area = (fields.get('service_area') or '').strip()
-    if len(service_area) > SERVICE_AREA_MAX:
-        raise HTTPException(400, f'Service area must be {SERVICE_AREA_MAX} characters or less')
-    values['service_area'] = service_area or None
+    # Pricing & service area no longer have their own Settings fields (2026-12
+    # redesign: the agent reads these from uploaded-document facts instead) --
+    # only touch either column when its own key is actually posted, so saving
+    # any other part of this shared form never blanks a value set before.
+    if any(key in fields for key in ('price_rule_unit', 'price_rule_amount', 'price_rule_minimum')):
+        values['price_rule'] = parse_price_rule(fields)
+    if 'service_area' in fields:
+        service_area = (fields.get('service_area') or '').strip()
+        if len(service_area) > SERVICE_AREA_MAX:
+            raise HTTPException(400, f'Service area must be {SERVICE_AREA_MAX} characters or less')
+        values['service_area'] = service_area or None
     return values
 
 
@@ -268,16 +277,29 @@ def mailbox_view(business):
     return {'kind': None}
 
 
-def detect_provider(address):
+def detect_provider(address, overrides=None):
+    """Yahoo/iCloud/Zoho are recognized by domain and need no input from the
+    owner. A domain we don't know (the "Other" tile) can still connect if the
+    owner types both hosts themselves."""
     address = (address or '').strip().lower()
     if len(address) > 254 or not EMAIL_RE.match(address):
         raise MailboxError('invalid')
     domain = address.rsplit('@', 1)[1]
     if domain in GMAIL_DOMAINS:
         raise MailboxError('gmail')
-    if domain not in PROVIDERS:
+    if domain in PROVIDERS:
+        smtp_host, smtp_port, imap_host, imap_port = PROVIDERS[domain]
+        return {'address': address, 'smtp_host': smtp_host, 'smtp_port': smtp_port,
+                'imap_host': imap_host, 'imap_port': imap_port}
+    smtp_host = (overrides or {}).get('smtp_host', '').strip()
+    imap_host = (overrides or {}).get('imap_host', '').strip()
+    if not smtp_host or not imap_host:
         raise MailboxError('unknown')
-    smtp_host, smtp_port, imap_host, imap_port = PROVIDERS[domain]
+    try:
+        smtp_port = int((overrides or {}).get('smtp_port') or 587)
+        imap_port = int((overrides or {}).get('imap_port') or 993)
+    except ValueError:
+        raise MailboxError('invalid') from None
     return {'address': address, 'smtp_host': smtp_host, 'smtp_port': smtp_port,
             'imap_host': imap_host, 'imap_port': imap_port}
 
@@ -300,13 +322,13 @@ def check_imap(host, port, user, password):
             pass
 
 
-def connect_other(settings, business_id, address, password):
+def connect_other(settings, business_id, address, password, overrides=None):
     """Detect the provider, prove the app password signs in to both SMTP and IMAP,
     then save. Nothing is written when any step fails."""
     password = (password or '').strip()
     if not password or len(password) > 200:
         raise MailboxError('invalid')
-    target = detect_provider(address)
+    target = detect_provider(address, overrides)
     encrypted = encrypt_password(settings, password)  # fail closed before any network call
     try:
         check_smtp(target['smtp_host'], target['smtp_port'], target['address'], password)

@@ -17,8 +17,10 @@ class ProviderKeyError(Exception):
 
 
 def uses_platform(settings, business_id):
-    zero = settings.get('CLIENT_ZERO_BUSINESS_ID')
-    return bool(zero) and business_id == zero
+    """Every business now runs on Evorove's own Anthropic key -- bring-your-own-key
+    is gone from Settings (2026-12 redesign). The per-business key machinery below
+    (store/verify/remove) stays, unused, in case a future plan needs it again."""
+    return True
 
 
 def last4(raw):

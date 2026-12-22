@@ -56,7 +56,9 @@ def _card(row):
         'industry': (row.get('industry') or '').strip(),
         'website': site_domain(row.get('website')), 'website_href': site_href(row.get('website')),
         'email': people_card.shown_email(row.get('email')) or '', 'phone': (row.get('phone') or '').strip(),
-        'source': source_label(row),
+        'source': source_label(row), 'stage': row.get('stage'),
+        'last_reply': (row.get('last_reply_body') or '').strip(),
+        'last_reply_relative': relative_time(row['last_reply_at']) if row.get('last_reply_at') else '',
     }
 
 
@@ -69,7 +71,12 @@ def columns(settings, business_id):
         counts = {stage: db.execute('SELECT count(*) FROM people WHERE business_id=? AND stage=?',
                                     (business_id, stage)).fetchone()[0] for stage, _ in STAGES}
         rows_by_stage = {stage: db.execute(
-            'SELECT * FROM people WHERE business_id=? AND stage=? ORDER BY updated_at DESC, id DESC LIMIT ?',
+            '''SELECT *,
+               (SELECT body FROM messages WHERE person_id=people.id AND direction='in'
+                ORDER BY created_at DESC LIMIT 1) AS last_reply_body,
+               (SELECT created_at FROM messages WHERE person_id=people.id AND direction='in'
+                ORDER BY created_at DESC LIMIT 1) AS last_reply_at
+               FROM people WHERE business_id=? AND stage=? ORDER BY updated_at DESC, id DESC LIMIT ?''',
             (business_id, stage, BOARD_PAGE_SIZE)).fetchall() for stage, _ in STAGES}
     result = []
     for stage, title in STAGES:
@@ -78,6 +85,76 @@ def columns(settings, business_id):
                        'more': max(0, count - BOARD_PAGE_SIZE),
                        'people': [_card(row) for row in rows_by_stage[stage]]})
     return result
+
+
+def move_stage(settings, business_id, person_id, stage):
+    """The owner overriding the pipeline by hand, from the CRM card popover."""
+    if stage not in STAGE_KEYS:
+        raise HTTPException(400, 'Choose a real stage')
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT id FROM people WHERE id=? AND business_id=?', (person_id, business_id)).fetchone()
+        if not row:
+            raise HTTPException(404, 'Person not found')
+        db.execute('UPDATE people SET stage=?, updated_at=? WHERE id=?', (stage, now(), person_id))
+
+
+def emails_sent_today(settings, business_id, moment=None):
+    start = (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0).isoformat()
+    with connect(settings.db_path) as db:
+        return db.execute(
+            "SELECT count(*) FROM messages m JOIN people p ON p.id=m.person_id "
+            "WHERE p.business_id=? AND m.direction='out' AND m.created_at>=?",
+            (business_id, start)).fetchone()[0]
+
+
+def sidebar(settings, business_id, user=None):
+    """Context every cabinet page's shell needs: the agent card, the unread
+    badge, and the avatar's letter -- computed once per request instead of
+    separately in each route."""
+    from . import business_setup, messages_view
+    biz = business(settings, business_id)
+    name = ((user or {}).get('display_name') or '').strip() or (biz.get('name') or '').strip() or 'A'
+    return {
+        'business': biz,
+        'unread_count': messages_view.unread_count(settings, business_id),
+        'emails_sent_today': emails_sent_today(settings, business_id),
+        'has_mailing_address': business_setup.has_mailing_address(biz),
+        'avatar_letter': name[:1].upper(),
+        'avatar_photo': bool((user or {}).get('photo_path')),
+    }
+
+
+def crm_kpis(settings, business_id, current=None):
+    """The CRM header's four numbers: real counts, each with a plain-word caption."""
+    current = current or datetime.now(timezone.utc)
+    week_ago = (current - timedelta(days=7)).isoformat()
+    month_start = current.astimezone(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    with connect(settings.db_path) as db:
+        counts = {stage: db.execute('SELECT count(*) FROM people WHERE business_id=? AND stage=?',
+                                    (business_id, stage)).fetchone()[0] for stage, _ in STAGES}
+        new_this_week = db.execute(
+            "SELECT count(*) FROM people WHERE business_id=? AND stage='cold' AND created_at>=?",
+            (business_id, week_ago)).fetchone()[0]
+        replied_today = db.execute(
+            "SELECT count(DISTINCT p.id) FROM messages m JOIN people p ON p.id=m.person_id "
+            "WHERE p.business_id=? AND p.stage='in_progress' AND m.direction='in' "
+            "AND m.created_at>=?", (business_id, current.astimezone(timezone.utc).replace(
+                hour=0, minute=0, second=0, microsecond=0).isoformat())).fetchone()[0]
+        won_this_month, won_cents = db.execute(
+            "SELECT count(*), COALESCE(SUM(amount_cents),0) FROM payments "
+            "WHERE business_id=? AND test_mode=0 AND created_at>=?",
+            (business_id, month_start)).fetchone()
+    return [
+        {'label': 'New leads', 'value': counts['cold'],
+         'note': f'{new_this_week} added this week' if new_this_week else 'None added this week'},
+        {'label': 'In conversation', 'value': counts['in_progress'],
+         'note': f'{replied_today} replied today' if replied_today else 'Waiting on replies'},
+        {'label': 'Offers sent', 'value': counts['offer_made'], 'note': 'Waiting for an answer'},
+        {'label': 'Won this month', 'value': won_this_month,
+         'note': f'{money(won_cents)} in new contracts' if won_cents else 'No contracts yet'},
+    ]
 
 
 def site_domain(url):

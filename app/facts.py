@@ -188,6 +188,19 @@ def delete_fact(settings, business_id, fact_id):
         db.execute('DELETE FROM company_facts WHERE id=? AND business_id=?', (fact_id, business_id))
 
 
+def delete_material(settings, business_id, material_id):
+    """Remove an uploaded file or link from Documents: its facts, its row, and
+    (for an upload) the file on disk."""
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT * FROM materials WHERE id=? AND business_id=?', (material_id, business_id)).fetchone()
+        if not row:
+            return
+        db.execute('DELETE FROM company_facts WHERE material_id=? AND business_id=?', (material_id, business_id))
+        db.execute('DELETE FROM materials WHERE id=? AND business_id=?', (material_id, business_id))
+    if row['kind'] == 'file' and row['path']:
+        Path(row['path']).unlink(missing_ok=True)
+
+
 def update_fact(settings, business_id, fact_id, answer):
     answer = ' '.join((answer or '').split())
     if not answer:
