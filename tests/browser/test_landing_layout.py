@@ -21,7 +21,7 @@ def _metrics(page):
 
 
 def test_landing_widths_fit_and_hero_clears_radar(page, live_app):
-    base, _, _ = live_app
+    base, _ = live_app
     page.goto(base + '/', wait_until='networkidle')
     expected_zoom = {320: .19, 390: .24, 768: .42, 1024: .6, 1440: .82}
     for width in WIDTHS:
@@ -49,7 +49,7 @@ def _paint(page, locator):
 
 
 def test_primary_button_text_differs_from_its_background(page, live_app):
-    base, _, _ = live_app
+    base, _ = live_app
     page.goto(base + '/', wait_until='networkidle')
     for width in (1440, 390):
         page.set_viewport_size({'width': width, 'height': 900})

@@ -8,8 +8,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
-from fastapi import HTTPException
-
 from .db import connect, now
 
 PHONE_RE = re.compile(r'(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}\b')
@@ -86,17 +84,39 @@ def trial_ending(settings, business, current=None):
         owner = db.execute("SELECT * FROM users WHERE business_id=? AND role='owner'", (business['id'],)).fetchone()
     if not owner:
         return False
-    try:
-        url = billing.portal(settings, dict(owner))
-    except HTTPException:
-        url = settings.base_url + '/app/billing'
+    url = settings.base_url.rstrip('/') + '/app/billing'
     system_email(settings, owner['email'], 'Your trial ends tomorrow',
-                 'Your trial ends tomorrow.\n\nManage your subscription:\n' + url + '\n')
+                 'Your trial ends tomorrow.\n\nChoose a plan:\n' + url + '\n')
     with connect(settings.db_path) as db:
         if db.execute("SELECT 1 FROM log WHERE business_id=? AND event='trial_ending_notice' AND detail=?",
                       (business['id'], detail)).fetchone():
             return True
         db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'trial_ending_notice',?,?)",
+                   (business['id'], detail, now()))
+    return True
+
+
+def payment_reminder(settings, business, current=None):
+    from . import billing
+    if not billing.reminder_due(business, current):
+        return False
+    detail = business.get('paid_until') or ''
+    with connect(settings.db_path) as db:
+        if db.execute("SELECT 1 FROM log WHERE business_id=? AND event='payment_reminder' AND detail=?",
+                      (business['id'], detail)).fetchone():
+            return True
+        owner = db.execute("SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at LIMIT 1",
+                           (business['id'],)).fetchone()
+    if not owner:
+        return False
+    url = billing.payment_reminder_url(settings, business)
+    system_email(settings, owner['email'], 'Your Evorove plan renews soon',
+                 'Your paid period ends on ' + detail[:10] + '.\n\nRenew here:\n' + url + '\n')
+    with connect(settings.db_path) as db:
+        if db.execute("SELECT 1 FROM log WHERE business_id=? AND event='payment_reminder' AND detail=?",
+                      (business['id'], detail)).fetchone():
+            return True
+        db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'payment_reminder',?,?)",
                    (business['id'], detail, now()))
     return True
 

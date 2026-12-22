@@ -125,6 +125,9 @@ class Scheduler:
         for business in businesses:
             if billing.trial_notice_due(business, current):
                 await asyncio.to_thread(notify.trial_ending, self.settings, business, current)
+            if billing.reminder_due(business, current):
+                await asyncio.to_thread(notify.payment_reminder, self.settings, business, current)
+            billing.pause_if_lapsed(self.settings, business, current)
             if (not billing.entitled(business, current, settings=self.settings) or business['outreach_paused']
                     or not keys.available(self.settings, business['id'])):
                 continue

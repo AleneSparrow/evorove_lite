@@ -1,0 +1,15 @@
+{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Clients · Evorove{% endblock %}{% block content %}
+<p class="eyebrow">Owner admin</p><h1>Clients</h1>
+<div class="table-scroll"><table class="admin-table"><thead><tr><th>Client</th><th>Plan</th><th>Paid until</th><th>Note</th><th>Actions</th></tr></thead><tbody>
+{% for row in clients %}<tr>
+<td><strong>{{ row.name }}</strong><br><span class="muted">{{ row.email }}</span></td>
+<td>{{ row.plan or '—' }}</td>
+<td>{{ (row.paid_until or row.trial_ends_at or '—')[:10] }}</td>
+<td>{{ row.payment_note or '—' }}</td>
+<td class="admin-actions">
+<form method="post" action="/admin/{{ row.id }}/activate/starter"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="admin-note">Payment note<input name="payment_note" maxlength="500" placeholder="PayPal payment ID" value="{{ row.payment_note or '' }}"></label><button class="secondary">Activate Starter 30 days</button></form>
+<form method="post" action="/admin/{{ row.id }}/activate/pro"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="admin-note">Payment note<input name="payment_note" maxlength="500" placeholder="PayPal payment ID" value="{{ row.payment_note or '' }}"></label><button>Activate Pro 30 days</button></form>
+<form method="post" action="/admin/{{ row.id }}/extend"><input type="hidden" name="csrf" value="{{ csrf }}"><label class="admin-note">Payment note<input name="payment_note" maxlength="500" placeholder="PayPal payment ID" value="{{ row.payment_note or '' }}"></label><button class="secondary">Extend 30 days</button></form>
+</td></tr>{% else %}<tr><td colspan="5">No clients yet.</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

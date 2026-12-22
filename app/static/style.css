@@ -115,6 +115,18 @@ body.landing main{max-width:none;margin:0;padding:0}
 .price-card li{margin:0}
 .price-card form{margin:0}
 .price-card .button,.price-card button{margin:0}
+.pay-note{margin:0;color:var(--muted);font-size:13px;line-height:1.45;max-width:42em}
+.pay-actions{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%}
+.pay-buttons{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.pay-banner{align-items:flex-start;padding:20px;border:1px solid var(--accent);border-radius:10px;background:var(--inset)}
+.pay-banner h2,.pay-banner>p,.pay-banner .pay-actions{flex-basis:100%;width:100%}
+.pay-banner p{margin:0;color:var(--muted)}
+.admin-table{width:100%;border-collapse:collapse}
+.admin-table th,.admin-table td{padding:12px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.admin-actions{display:flex;flex-direction:column;gap:8px;min-width:220px}
+.admin-actions form{margin:0;display:flex;flex-direction:column;gap:8px}
+.admin-note{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
+.admin-note input{min-height:40px}
 .price-card.featured .eyebrow{color:var(--accent);display:flex;align-items:center;gap:10px}
 .price-card.featured .eyebrow::before{content:"";width:8px;height:8px;border-radius:999px;background:var(--accent);box-shadow:0 0 12px rgba(255,77,26,.55)}
 .faq{max-width:880px;gap:32px}

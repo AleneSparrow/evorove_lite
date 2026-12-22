@@ -82,7 +82,7 @@ def test_response(status, body, allowed, ok):
     assert bool(checks.response_ok(status, body, allowed)) is ok
 
 
-@pytest.mark.parametrize('bad', [None, '/health', '/', '/login', '/faq', '/terms', '/billing/webhook', '/static/style.css', '/static/htmx.min.js'])
+@pytest.mark.parametrize('bad', [None, '/health', '/', '/login', '/faq', '/terms', '/static/style.css', '/static/htmx.min.js'])
 def test_smoke_over_http(bad, capsys):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
