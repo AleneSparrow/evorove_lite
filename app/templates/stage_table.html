@@ -2,17 +2,7 @@
 <div class="table-overlay" role="dialog" aria-modal="true" aria-label="{{ stage_title }}">
 <div class="table-overlay-head"><h1>{{ stage_title }} <span class="leads-total">{{ total }}</span></h1><a class="table-close" href="/app" aria-label="Close">&times;</a></div>
 <form method="get" class="message-search table-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/stage/{{ stage }}">Clear</a>{% endif %}</form>
-{% if not people %}<p class="empty leads-empty">{% if query %}No matches.{% else %}No one here yet.{% endif %}</p>
-{% else %}
-{% macro sort_link(key, label) %}<a href="?sort={{ key }}&amp;direction={{ 'asc' if sort == key and direction == 'desc' else 'desc' }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">{{ label }}{% if sort == key %} {{ '\u2191' if direction == 'asc' else '\u2193' }}{% endif %}</a>{% endmacro %}
-<div class="table-scroll leads-table">
-<table>
-<thead><tr><th scope="col">{{ sort_link('company', 'Company') }}</th><th scope="col">{{ sort_link('industry', 'Industry') }}</th><th scope="col">{{ sort_link('website', 'Website') }}</th><th scope="col">{{ sort_link('contact_person', 'Contact person') }}</th><th scope="col">{{ sort_link('email', 'Email') }}</th><th scope="col">{{ sort_link('phone', 'Phone') }}</th><th scope="col">{{ sort_link('stage', 'Stage') }}</th><th scope="col">{{ sort_link('last_action', 'Last action') }}</th></tr></thead>
-<tbody>{% for row in people %}<tr><td><button type="button" class="person-link" popovertarget="pop-{{ row.id }}">{{ row.company }}</button><div id="pop-{{ row.id }}" popover class="person-popover"><p class="eyebrow">{{ row.stage }}</p><h3>{{ row.company }}</h3><dl class="popover-facts"><div><dt>Industry</dt><dd>{{ row.industry or '\u2014' }}</dd></div><div><dt>Website</dt><dd>{% if row.website_href %}<a href="{{ row.website_href }}" target="_blank" rel="noopener noreferrer">{{ row.website }}</a>{% else %}\u2014{% endif %}</dd></div><div><dt>Contact</dt><dd>{{ row.contact_person or '\u2014' }}</dd></div><div><dt>Email</dt><dd>{{ row.email or '\u2014' }}</dd></div><div><dt>Phone</dt><dd>{{ row.phone or '\u2014' }}</dd></div><div><dt>Stage</dt><dd>{{ row.stage }}</dd></div></dl><div class="popover-actions"><a href="/app/conversations/{{ row.id|urlencode }}">Go to conversation</a></div></div></td><td>{{ row.industry }}</td><td>{% if row.website_href %}<a href="{{ row.website_href }}" target="_blank" rel="noopener noreferrer">{{ row.website }}</a>{% endif %}</td><td>{{ row.contact_person }}</td><td>{{ row.email }}</td><td>{{ row.phone }}</td><td>{{ row.stage }}</td><td>{{ row.last_action }}</td></tr>{% endfor %}</tbody>
-</table>
-</div>
-<nav class="pager" aria-label="{{ stage_title }} pages">{% if previous %}<a href="?page={{ previous }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}&amp;sort={{ sort }}&amp;direction={{ direction }}" rel="prev">Previous</a>{% else %}<span class="pager-off" aria-disabled="true">Previous</span>{% endif %}<span class="pager-where">Page {{ page }} of {{ pages }}</span>{% if next %}<a href="?page={{ next }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}&amp;sort={{ sort }}&amp;direction={{ direction }}" rel="next">Next</a>{% else %}<span class="pager-off" aria-disabled="true">Next</span>{% endif %}</nav>
-{% endif %}
+{% set base_href = '/app/stage/' + stage %}{% set empty_text = 'No one here yet.' %}{% include 'people_table.html' %}
 </div>
 <script src="/static/table_overlay.js" defer></script>
 {% endblock %}

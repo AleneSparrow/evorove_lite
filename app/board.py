@@ -21,7 +21,9 @@ TABLE_PAGE_SIZE = 100
 SORT_COLUMNS = {
     'company': 'lower(company)', 'industry': 'lower(industry)', 'website': 'lower(website)',
     'contact_person': 'lower(name)', 'email': 'lower(email)', 'phone': 'lower(phone)',
-    'stage': 'stage', 'last_action': 'updated_at',
+    'stage': "CASE stage WHEN 'cold' THEN 0 WHEN 'in_progress' THEN 1 WHEN 'offer_made' THEN 2 "
+             "WHEN 'done' THEN 3 ELSE 4 END",
+    'last_action': 'updated_at',
 }
 
 
