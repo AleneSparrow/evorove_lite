@@ -111,7 +111,7 @@ SCENARIOS = [
 
     (59, "I'm not the right person. Try John Smith, our office manager, john@acme.com.",
      {}, {}, {'move': 'referred', 'referral': 'john@acme.com'}),
-    (60, "I don't handle this.", {}, {}, {'move': 'handoff', 'handoff': True}),
+    (60, "I don't handle this.", {}, {}, {'move': 'who_handles', 'handoff': False}),
     (61, 'I left this company in 2024.', {}, {}, {'move': 'contact_gone', 'stage_lost': True}),
     (62, 'Please contact our facilities department at facilities@acme.com',
      {}, {}, {'move': 'referred', 'referral': 'facilities@acme.com'}),
@@ -304,11 +304,11 @@ def test_a_concrete_follow_up_date_outranks_a_timing_objection(settings):
     assert outreach.decide(analysis, set(), business) == outreach.DEFER
 
 
-def test_asks_price_without_any_price_source_falls_back_to_the_model_not_a_guess(settings):
-    # No price_rule, no '$' in offer_text: the template has no figure to
-    # render, so compose_reply falls back to a grounded model reply instead
-    # of a human handoff -- and an unavailable model still answers safely,
-    # never inventing a price.
+def test_asks_price_without_any_price_source_skips_the_model_and_logs_a_missing_fact(settings):
+    # No price_rule, no '$' in offer_text: there is no company fact to quote
+    # from at all, so this is answered with the fixed, model-free
+    # MISSING_FACT_REPLY and logged for the owner -- the model is never
+    # asked to guess a price.
     make_business(settings)  # no price_rule, no '$' in offer_text
     person = make_person(settings)
     smtp = FakeSmtp()
@@ -316,6 +316,9 @@ def test_asks_price_without_any_price_source_falls_back_to_the_model_not_a_guess
     outreach.poll_replies(
         'biz-1', settings=settings, send=smtp, now_utc=DAYTIME,
         fetch=fake_imap([inbound('How much does it cost?')]),
-        llm=stub_llm(error=RuntimeError('LLM is not installed')))
+        llm=lambda *a, **k: (_ for _ in ()).throw(AssertionError('model must not be called')))
     assert _last_move(settings, person['id']) == 'answer_question'
-    assert outreach.SAFE_FALLBACK[outreach.ANSWER_QUESTION] in smtp.bodies[-1]
+    assert outreach.MISSING_FACT_REPLY in smtp.bodies[-1]
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT * FROM missing_facts WHERE business_id=?', ('biz-1',)).fetchone()
+    assert row['category'] == 'pricing' and row['person_id'] == person['id']

@@ -539,10 +539,12 @@ def test_a_model_that_invents_a_claim_is_replaced_by_the_safe_wording(settings):
     make_person(settings)
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
-    # No price_rule and no '$' in offer_text: the template has no figure, so
-    # compose_reply falls back to the model -- whose invented claim still has
+    # A plain question in none of the fact categories (not price, not area,
+    # not a materials category): compose_reply still has nothing to answer
+    # it from and falls back to the model -- whose invented claim still has
     # to pass validate() like anything else it writes.
-    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('How much does it cost?')]),
+    outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                          fetch=fake_imap([inbound("What's your favorite color?")]),
                           llm=stub_llm(body='We guarantee 40% fewer missed calls, free for a month.'), now_utc=DAYTIME)
     letter = smtp.bodies[-1]
     assert 'guarantee' not in letter and '40%' not in letter
@@ -555,9 +557,75 @@ def test_an_unavailable_model_still_answers_safely(settings):
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
     assert outreach.poll_replies('biz-1', settings=settings, send=smtp,
-                                 fetch=fake_imap([inbound('How much does it cost?')]),
+                                 fetch=fake_imap([inbound("What's your favorite color?")]),
                                  llm=stub_llm(error=RuntimeError('LLM is not installed')), now_utc=DAYTIME) == 1
     assert outreach.SAFE_FALLBACK[outreach.ANSWER_QUESTION] in smtp.bodies[-1]
+
+
+def test_asks_price_with_no_price_rule_skips_the_model_and_logs_a_missing_fact(settings):
+    make_business(settings)
+    person = make_person(settings)
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+
+    def boom(*a, **k):
+        raise AssertionError('the model must not be called for a missing-fact question')
+
+    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('How much does it cost?')]),
+                          llm=boom, now_utc=DAYTIME)
+    assert outreach.MISSING_FACT_REPLY in smtp.bodies[-1]
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT * FROM missing_facts WHERE business_id=?', ('biz-1',)).fetchone()
+    assert row['category'] == 'pricing' and row['person_id'] == person['id']
+
+
+def test_a_materials_category_question_is_answered_from_company_facts_no_model(settings):
+    from app import facts
+    make_business(settings)
+    make_person(settings)
+    facts.extract(settings, 'biz-1', facts.add_file(
+        settings, 'biz-1', 'terms.txt', 'text/plain', b'We carry $2M general liability insurance.')[0],
+        llm=lambda *a, **k: {'facts': [{'category': 'licenses_insurance', 'answer': 'We carry $2M general liability insurance.'}]})
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+
+    def boom(*a, **k):
+        raise AssertionError('a fact already on file must not need the model')
+
+    outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                          fetch=fake_imap([inbound('Are you licensed and insured for this kind of work?')]),
+                          llm=boom, now_utc=DAYTIME)
+    assert 'We carry $2M general liability insurance.' in smtp.bodies[-1]
+
+
+def test_a_materials_category_question_with_no_fact_logs_a_missing_fact(settings):
+    make_business(settings)
+    person = make_person(settings)
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+
+    def boom(*a, **k):
+        raise AssertionError('a missing fact must get the fixed reply, never the model')
+
+    outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                          fetch=fake_imap([inbound('Do you offer any guarantee on the work?')]),
+                          llm=boom, now_utc=DAYTIME)
+    assert outreach.MISSING_FACT_REPLY in smtp.bodies[-1]
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT * FROM missing_facts WHERE business_id=?', ('biz-1',)).fetchone()
+    assert row['category'] == 'guarantees' and row['person_id'] == person['id']
+
+
+def test_i_dont_handle_this_asks_who_does_not_a_handoff(settings):
+    make_business(settings)
+    make_person(settings)
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+    outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                          fetch=fake_imap([inbound("I don't handle this.")]),
+                          llm=lambda *a, **k: (_ for _ in ()).throw(AssertionError('no model for who_handles')),
+                          now_utc=DAYTIME)
+    assert outreach.WHO_HANDLES_TEXT in smtp.bodies[-1]
 
 
 def test_a_question_for_a_human_gets_the_servers_own_wording(settings):

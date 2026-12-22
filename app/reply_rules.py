@@ -38,13 +38,15 @@ CONTACT_GONE = 'contact_gone'
 HONESTY = 'honesty'
 FACT_CORRECTION = 'fact_correction'
 CALLBACK_REQUESTED = 'callback_requested'
+WHO_HANDLES = 'who_handles'
 
 ANALYSIS_FIELDS = {
     'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
     'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False,
     'question': False, 'asks_price': False, 'asks_area': False, 'asks_call': False,
-    'callback_ready': False, 'follow_up_when': '', 'referral_name': '', 'referral_email': '',
-    'contact_gone': '', 'honesty_question': '', 'fact_correction': False, 'critical': '',
+    'asks_category': '', 'callback_ready': False, 'follow_up_when': '', 'referral_name': '',
+    'referral_email': '', 'contact_gone': '', 'honesty_question': '', 'fact_correction': False,
+    'critical': '', 'not_my_department': False,
 }
 
 # --- mail that is never answered ---------------------------------------------
@@ -138,9 +140,55 @@ READY_SIGNAL = re.compile(
     r"\byes,? we (might )?need this\b|\bready to (go|start|move forward)\b|"
     r"\blet'?s (do it|move forward|get started)\b|\bsounds great\b", re.IGNORECASE)
 HUMAN_REQUEST = re.compile(
-    r"\bi don'?t do business over email\b|\bi don'?t handle this\b|"
+    r"\bi don'?t do business over email\b|"
     r"\btalk to (a|an actual) (person|human|manager)\b|\bspeak(ing)? (with|to) (a )?(person|human|manager)\b",
     re.IGNORECASE)
+# "I don't handle this" is not a request for a human -- it's the lead naming
+# the wrong department. A template asks who does; it is never a handoff.
+NOT_MY_DEPARTMENT = re.compile(
+    r"\bi don'?t handle this\b|\bthat'?s not (my|something i) (department|area|thing)\b|"
+    r"\bwrong (person|department) to ask\b|\bnot my department\b", re.IGNORECASE)
+
+# --- fact categories a question can land in, when the owner has materials
+# uploaded for it (settings.html's "Your materials") ---------------------
+ASKS_LICENSE = re.compile(r'\b(licen[cs]ed?|insured?|insurance|bonded)\b', re.IGNORECASE)
+ASKS_SERVICES_INCLUDED = re.compile(
+    r"\bwhat'?s included\b|\bwhat does (that|this|it) include\b|\bincluded in\b|"
+    r'\bwhat do you (do|offer|provide)\b', re.IGNORECASE)
+ASKS_TIMELINE = re.compile(
+    r'\bhow (soon|long)\b|\bstart date\b|\bwhen can you start\b|\bturnaround\b|\blead time\b',
+    re.IGNORECASE)
+ASKS_CONTRACT = re.compile(
+    r'\bcontract\b|\bcommitment\b|\bminimum term\b|\block(ed)?[- ]in\b', re.IGNORECASE)
+ASKS_PAYMENT = re.compile(
+    r'\bpayment methods?\b|\bhow do (i|we) pay\b|\baccept (credit card|check|ach)\b|\binvoice\b',
+    re.IGNORECASE)
+ASKS_GUARANTEE = re.compile(r'\bguarantee\b|\bwarrant(y|ies)\b|\bmoney[- ]back\b', re.IGNORECASE)
+ASKS_DIFFERENTIATOR = re.compile(
+    r'\bwhy (you|choose you|should we choose you)\b|\bwhat makes you different\b|'
+    r'\bhow are you different\b', re.IGNORECASE)
+ASKS_CASE_STUDY = re.compile(
+    r'\bcase stud(y|ies)\b|\breferences?\b|\btestimonial\b|\bexample(s)? of your work\b', re.IGNORECASE)
+ASKS_TEAM = re.compile(
+    r'\bwho (will|is going to)\b.*\b(do|doing|handle)\b|\byour (own )?team\b|'
+    r'\bhow many (employees|people|staff)\b', re.IGNORECASE)
+QUESTION_CATEGORIES = (
+    ('licenses_insurance', ASKS_LICENSE), ('services_included', ASKS_SERVICES_INCLUDED),
+    ('start_timelines', ASKS_TIMELINE), ('contract_terms', ASKS_CONTRACT),
+    ('payment', ASKS_PAYMENT), ('guarantees', ASKS_GUARANTEE),
+    ('differentiators', ASKS_DIFFERENTIATOR), ('case_studies', ASKS_CASE_STUDY),
+    ('team_contacts', ASKS_TEAM),
+)
+
+
+def question_category(low):
+    """Which company_facts category this question falls into, or '' when
+    it is a price or service-area question (their own flags already cover
+    those) or matches none of the above at all."""
+    for category, pattern in QUESTION_CATEGORIES:
+        if pattern.search(low):
+            return category
+    return ''
 HONESTY_IS_BOT = re.compile(
     r"\bis this a bot\b|\b(did )?chatgpt\b|\bare you (a )?real (person)?\b|\breal person\b|"
     r"\bprove you're a real business\b", re.IGNORECASE)
@@ -332,6 +380,9 @@ def classify_content(text, message=None, person=None, business=None):
         return done('referral', referral_email=email_match.group(0),
                     referral_name=name_match.group(1) if name_match else '')
 
+    if NOT_MY_DEPARTMENT.search(low):
+        return done('not_my_department', not_my_department=True)
+
     if HUMAN_REQUEST.search(low):
         return done('human_request', requires_human=True)
 
@@ -362,7 +413,9 @@ def classify_content(text, message=None, person=None, business=None):
     asks_area = bool(ASKS_AREA.search(low))
     implicit_request = bool(IMPLICIT_REQUEST.search(low))
     if (has_question_mark or asks_price or asks_area or implicit_request) and not follow_up:
-        return done('question', question=True, asks_price=asks_price, asks_area=asks_area)
+        category = '' if (asks_price or asks_area) else question_category(low)
+        return done('question', question=True, asks_price=asks_price, asks_area=asks_area,
+                    asks_category=category)
 
     if follow_up:
         return done('follow_up_when', follow_up_when=follow_up)

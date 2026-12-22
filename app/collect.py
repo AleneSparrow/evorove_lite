@@ -10,6 +10,7 @@ DNS-rebinding to a private IP after the check isn't defended against
 here either, matching the existing accepted risk in this codebase.
 """
 import ipaddress
+import re
 import time
 from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
@@ -116,6 +117,16 @@ def _best_person(people, email):
     with_email = [p for p in named if p.get("email") == email and email]
     pick = (with_email or named)[0]
     return pick.get("name") or "", pick.get("role") or ""
+
+
+def fetch_text(url):
+    """Plain text of one page, for a settings "material" link: the model
+    reads this once to extract facts, nothing else uses it. Same SSRF guard
+    and timeout budget as every other fetch in this module."""
+    html = _get(url, time.monotonic() + TOTAL_BUDGET)
+    if not html:
+        return ''
+    return re.sub(r'<[^>]+>', ' ', extract.visible_text(html)).strip()
 
 
 def collect(site):

@@ -24,7 +24,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, calendar, critical, gmail, guards, outlook, people_card, pricing
+from . import billing, calendar, critical, facts, gmail, guards, outlook, people_card, pricing
 from . import llm as llm_api
 from . import reply_rules, reply_templates
 from .db import ROOT, connect, now
@@ -32,9 +32,9 @@ from .keys import available
 from .reply_rules import (  # noqa: F401 -- re-exported: existing code/tests use outreach.<NAME>
     ANALYSIS_FIELDS, ANSWER_OBJECTION, ANSWER_QUESTION, ASK_DISCOVERY, BOOK_MEETING, CALLBACK_REQUESTED,
     CONFIRM_NEED, CONTACT_GONE, DEFER, DIAGNOSE_OBJECTION, END_CONTACT, FACT_CORRECTION, GREET, HANDOFF,
-    HONESTY, MEETING_BOOKED, NURTURE, OFFER, PRESENT_VALUE, REFERRED, BOUNCE, DELIVERABILITY_NOTICE,
-    DOMAIN_OPT_OUT, HOSTILE, LEGAL_OR_SPAM_COMPLAINT, MAILBOX_STALE, OPT_OUT_ANYWHERE, OPT_OUT_LINE,
-    PROFANITY, TICKET_OR_RECEIPT, VERIFY_LINK, WANTS_MEETING, is_opt_out,
+    HONESTY, MEETING_BOOKED, NURTURE, OFFER, PRESENT_VALUE, REFERRED, WHO_HANDLES, BOUNCE,
+    DELIVERABILITY_NOTICE, DOMAIN_OPT_OUT, HOSTILE, LEGAL_OR_SPAM_COMPLAINT, MAILBOX_STALE,
+    OPT_OUT_ANYWHERE, OPT_OUT_LINE, PROFANITY, TICKET_OR_RECEIPT, VERIFY_LINK, WANTS_MEETING, is_opt_out,
     follow_up_due_at, format_follow_up_date, resolve_follow_up_date)
 
 ask = llm_api.ask
@@ -112,6 +112,10 @@ SAFE_FALLBACK = {
     REFERRED: 'Thank you for pointing me the right way — I will follow up there instead.',
 }
 
+MISSING_FACT_REPLY = 'Good question \u2014 let me confirm and get back to you.'
+WHO_HANDLES_TEXT = ("Thanks for the reply \u2014 that's not something I handle myself. Could you let me know "
+                    "who on your end deals with it, or I'll check with the team and come back to you?")
+
 FIXED_CONTACT_GONE_TEXT = {
     'passed_away': "I'm very sorry for your loss. Thank you for letting us know.",
     'left_company': "Apologies — I'll update our records. Thanks for letting me know.",
@@ -163,6 +167,7 @@ FIXED_REPLIES = {
         "Apologies for the error — thank you for the correction. I have made a note of it."),
     DEFER: defer_confirmation,
     CALLBACK_REQUESTED: callback_confirmation,
+    WHO_HANDLES: lambda analysis, business, person, moment: WHO_HANDLES_TEXT,
 }
 
 # resolve_follow_up_date/format_follow_up_date/follow_up_due_at now live in
@@ -345,6 +350,8 @@ def decide(analysis, sent_moves, business):
         return HONESTY
     if analysis.get('fact_correction'):
         return FACT_CORRECTION
+    if analysis.get('not_my_department'):
+        return WHO_HANDLES
     if analysis.get('referral_email'):
         return REFERRED
     if analysis.get('callback_ready'):
@@ -496,6 +503,39 @@ def model_fallback_reply(business, person, inbound, analysis, move, facts, *, ll
     return text.strip() if ok else SAFE_FALLBACK.get(move, SAFE_FALLBACK[ASK_DISCOVERY])
 
 
+_FACTS_ON_BUSINESS = {'pricing', 'service_area'}
+
+
+def question_fact_category(analysis):
+    """Which fact category this ANSWER_QUESTION is about, or '' when nothing
+    here recognized one at all -- the one case still left to the model."""
+    if analysis.get('asks_price'):
+        return 'pricing'
+    if analysis.get('asks_area'):
+        return 'service_area'
+    return analysis.get('asks_category') or ''
+
+
+def answer_question_from_facts(settings, business, person, analysis):
+    """Reached only once reply_templates.render() already found no company
+    fact for this ANSWER_QUESTION (a price/area question with price_rule or
+    service_area unset, or a question in one of the uploaded-materials
+    categories). A category company_facts actually has an answer for is
+    answered from it, verbatim, no model; one it does not is the fixed
+    MISSING_FACT_REPLY, logged so the owner sees the gap in Settings. None
+    only when the question matched no fact category at all."""
+    category = question_fact_category(analysis)
+    if not category:
+        return None
+    fact = None if category in _FACTS_ON_BUSINESS else facts.fact_for_category(
+        settings, business.get('id'), category) if settings else None
+    if fact:
+        return fact
+    if settings and business.get('id'):
+        facts.log_missing(settings, business['id'], (person or {}).get('id'), category)
+    return MISSING_FACT_REPLY
+
+
 def compose_reply(business, person, inbound, analysis, move, *, llm=None, settings=None, google=None, now_utc=None, strict=False):
     """Phrase the decided move. Rules and templates first, always -- the
     model writes a word of this only when compose_reply itself decides
@@ -510,17 +550,19 @@ def compose_reply(business, person, inbound, analysis, move, *, llm=None, settin
         # promised follow-up date are server-controlled wording, the same
         # discipline as a handoff or a close.
         return _sign(business, FIXED_REPLIES[move](analysis, business, person, moment))
-    facts = allowed_facts(business)
+    allowed = allowed_facts(business)
     price_line = ''
     if move == ANSWER_QUESTION and analysis.get('asks_price'):
         price_line = price_facts_line(business, inbound)
-        facts = (facts + '\n' + price_line).strip()
+        allowed = (allowed + '\n' + price_line).strip()
     rotation = move_rotation_index(settings, (person or {}).get('id'), move)
     body = reply_templates.render(move, analysis, business, person, rotation, price_line=price_line)
+    if body is None and move == ANSWER_QUESTION:
+        body = answer_question_from_facts(settings, business, person, analysis)
     if body is None:
         if settings and business.get('id') and person and person.get('id'):
             log_event(settings, business['id'], person['id'], 'model_fallback', move)
-        body = model_fallback_reply(business, person, inbound, analysis, move, facts,
+        body = model_fallback_reply(business, person, inbound, analysis, move, allowed,
                                      llm=llm, settings=settings, strict=strict)
     if move == OFFER:
         body = body + '\n\n' + business['offer_text'].strip() + '\n\n' + billing.payment_link_for(business, person['id'])

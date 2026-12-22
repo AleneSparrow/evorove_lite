@@ -28,15 +28,36 @@ model call at all.** The other 31 reach the model, but only to phrase an
 answer the rules already scoped down to known facts; `validate()` is the
 backstop either way.
 
-## Handoff, narrowed to two cases
+## Handoff, narrowed further still
 
-Only **2 of the 100** scenarios ever become a `handoff` to a human — both are
-a direct "I don't do business over email" / "I don't handle this" request.
-Nothing else hands off, including every FAQ-style question with no backing
-fact: those go to `model_fallback` instead of a human, per the corrected
-spec. A callback request with a phone number and a time gets its own
-`callback_requested` move (not a handoff) so it reaches the owner's
-attention without the reply itself bouncing a real question to a person.
+Only a direct "I don't do business over email" / "talk to a person" /
+"speak to a manager" request, a request to book a call with no calendar
+connected, or a future `CRITICAL_SITUATIONS` match ever becomes a
+`handoff`. "I don't handle this" is explicitly **not** one of them (Step 5
+of the site-complete work): it is its own fixed, model-free `who_handles`
+reply asking who on their end does handle it, logged like any other fixed
+move — never a ticket for the owner. A callback request with a phone
+number and a time gets its own `callback_requested` move (not a handoff)
+so it reaches the owner's attention without the reply itself bouncing a
+real question to a person.
+
+### Missing company facts no longer reach the model either
+
+A price or service-area question with nothing configured to answer it from
+(`price_rule`/`service_area` unset), or a question in one of the
+Settings → "Your materials" fact categories (licenses/insurance, what's
+included, start timelines, contract terms, payment, guarantees,
+differentiators, case studies, team/contacts) with no matching
+`company_facts` row, is answered with the fixed, model-free
+`MISSING_FACT_REPLY` ("Good question — let me confirm and get back to
+you.") and logged to `missing_facts` for the owner to see in Settings —
+see `app/facts.py` and `outreach.answer_question_from_facts`. The model is
+reached only for a question none of these categories recognize at all, or
+once a category *is* recognized and the fact genuinely has nothing to
+quote it from is no longer the trigger for a model call — it is now a
+fixed reply plus a logged gap. The 22/27/31 split above predates this
+change; `tests/test_outreach.py` and `tests/test_reply_scenarios.py` are
+the source of truth for current routing.
 
 `app/critical.py`'s `CRITICAL_SITUATIONS` list ships empty — the owner adds
 entries later — but the matching mechanism is real and wired into

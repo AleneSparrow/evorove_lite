@@ -37,7 +37,7 @@ CONTENT_RULES = {
     48: 'objection:authority', 49: 'objection:trust', 50: 'human_request', 51: 'follow_up_when',
     52: 'follow_up_when', 53: 'follow_up_when', 54: 'objection_vague_later', 55: 'follow_up_when',
     56: 'follow_up_when', 57: 'follow_up_when', 58: 'follow_up_when', 59: 'referral',
-    60: 'human_request', 61: 'contact_gone_left_company', 62: 'referral',
+    60: 'not_my_department', 61: 'contact_gone_left_company', 62: 'referral',
     63: 'follow_up_when', 64: 'contact_gone_personal_email', 65: 'contact_gone_wrong_company',
     66: 'contact_gone_passed_away', 79: 'honesty_is_bot', 80: 'honesty_is_bot',
     81: 'honesty_who_are_you', 82: 'honesty_is_bot', 83: 'honesty_is_bot', 84: 'objection:trust',
@@ -108,9 +108,12 @@ PARAPHRASES = {
     'human_request': [
         "I'd rather speak with a human.",
         "Can I talk to an actual person about this?",
-        "I don't handle this kind of thing myself.",
         "I don't do business over email, sorry.",
         'Can I speak to a manager directly?',
+    ],
+    'not_my_department': [
+        "I don't handle this kind of thing myself.",
+        "That's not my department, sorry.",
     ],
     'honesty_is_bot': [
         'Is this a bot answering me?',
@@ -208,3 +211,28 @@ def test_critical_match_is_wired_into_classify_content(monkeypatch):
     assert rule == 'critical:fire_on_premises'
     assert analysis['critical'] == 'fire_on_premises'
     assert analysis['requires_human'] is True
+
+
+# --- Step 5: a question's fact category, for Settings' "Your materials" ---------------------
+
+@pytest.mark.parametrize('category,text', [
+    ('licenses_insurance', 'Are you licensed and insured for this kind of work?'),
+    ('services_included', "What's included in the standard service?"),
+    ('start_timelines', 'How soon could you start?'),
+    ('contract_terms', 'Is there a minimum term or a contract?'),
+    ('payment', 'What payment methods do you accept?'),
+    ('guarantees', 'Do you offer any guarantee on the work?'),
+    ('differentiators', 'What makes you different from the other companies we called?'),
+    ('case_studies', 'Do you have any case studies or references?'),
+    ('team_contacts', 'Who will actually be doing the work, your own team?'),
+])
+def test_question_category_detects_each_materials_category(category, text):
+    analysis, confidence, rule = rules.classify_content(text)
+    assert rule == 'question' and analysis['question'] is True
+    assert analysis['asks_category'] == category
+
+
+def test_question_category_is_empty_for_price_area_and_plain_questions():
+    for text in ('How much does this cost?', 'Do you serve our area?', "What's your favorite color?"):
+        analysis, _, _ = rules.classify_content(text)
+        assert analysis['asks_category'] == ''
