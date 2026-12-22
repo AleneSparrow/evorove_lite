@@ -125,8 +125,7 @@ def capture():
 
                     upload_file = Path(tmp) / 'price-list.txt'
                     upload_file.write_text('We offer a 90-day guarantee on every visit.')
-                    page.set_input_files('input[name="file"]', str(upload_file))
-                    page.get_by_role('button', name='Browse & upload', exact=True).click()
+                    page.set_input_files('#materials-file', str(upload_file))
                     page.wait_for_url('**/app/settings*material*')
                     page.wait_for_timeout(200)
                     page.locator('#docs').screenshot(

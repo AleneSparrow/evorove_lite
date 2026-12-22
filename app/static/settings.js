@@ -228,3 +228,40 @@
     btn.addEventListener("click", function () { msg.hidden = false; });
   });
 })();
+
+(function () {
+  // Documents drop zone: the "Browse" label already opens the file picker
+  // with no JS (it targets the file input). This only adds drag-and-drop
+  // and submitting as soon as a file is picked or dropped.
+  var zone = document.getElementById("materials-drop");
+  var form = document.getElementById("materials-upload-form");
+  var input = document.getElementById("materials-file");
+  var hint = document.getElementById("materials-drop-hint");
+  if (!zone || !form || !input) return;
+
+  function submitFile(files) {
+    if (!files || !files.length) return;
+    if (hint) hint.textContent = "Uploading " + files[0].name + "\u2026";
+    form.requestSubmit ? form.requestSubmit() : form.submit();
+  }
+
+  input.addEventListener("change", function () { submitFile(input.files); });
+
+  ["dragover", "dragenter"].forEach(function (evt) {
+    zone.addEventListener(evt, function (e) {
+      e.preventDefault();
+      zone.classList.add("is-dragover");
+    });
+  });
+  ["dragleave", "dragend"].forEach(function (evt) {
+    zone.addEventListener(evt, function () { zone.classList.remove("is-dragover"); });
+  });
+  zone.addEventListener("drop", function (e) {
+    e.preventDefault();
+    zone.classList.remove("is-dragover");
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      input.files = e.dataTransfer.files;
+      submitFile(input.files);
+    }
+  });
+})();

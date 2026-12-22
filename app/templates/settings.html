@@ -30,8 +30,7 @@
 <label class="cabinet-fld">Website<input class="cabinet-inp" type="text" name="company_website" form="business-form" maxlength="500" inputmode="url" autocomplete="url" placeholder="https://" value="{{ business.company_website or '' }}"></label>
 <label class="cabinet-fld">Phone<input class="cabinet-inp" type="tel" name="company_phone" form="business-form" maxlength="40" autocomplete="tel" value="{{ business.company_phone or '' }}"></label>
 </div>
-<label class="cabinet-fld" for="mailing-address">Mailing address<input class="cabinet-inp" type="text" id="mailing-address" name="postal_address" form="business-form" minlength="10" maxlength="1000" aria-describedby="postal-hint" value="{{ business.postal_address or '' }}"></label>
-<span class="cabinet-hint" id="postal-hint">US law requires it in every email. A PO box works.</span>
+<label class="cabinet-fld" for="mailing-address">Mailing address<input class="cabinet-inp" type="text" id="mailing-address" name="postal_address" form="business-form" minlength="10" maxlength="1000" aria-describedby="postal-hint" value="{{ business.postal_address or '' }}"><span class="cabinet-hint" id="postal-hint">US law requires it in every email. A PO box works.</span></label>
 </section>
 
 <section id="industry" class="cabinet-sec card">
@@ -44,10 +43,11 @@
 <div class="naics-results" id="naics-results" hidden></div>
 <div class="naics-browse" id="naics-browse"></div>
 </div>
-</div></label>
+</div>
+<span class="cabinet-hint" id="naics-hint">{% if naics_parent and naics_parent != naics_label %}{{ naics_parent }}{% elif not naics_label %}Choose a sector, then drill down to a specific industry.{% endif %}</span>
+</label>
 <input type="hidden" id="naics-code" name="niche" form="business-form" value="{{ naics_code }}">
 <noscript><label>NAICS code (6 digits)<input type="text" name="niche_text" form="business-form" value="{{ naics_code }}" pattern="[0-9]{6}" maxlength="6"></label></noscript>
-<span class="cabinet-hint" id="naics-hint">{% if naics_parent and naics_parent != naics_label %}{{ naics_parent }}{% elif not naics_label %}Choose a sector, then drill down to a specific industry.{% endif %}</span>
 
 <div class="cabinet-fld" id="keywords" data-min="{{ keyword_limits[0] }}" data-max="{{ keyword_limits[1] }}" data-limit="{{ keyword_limits[2] }}">
 <span id="keywords-label">Keywords</span>
@@ -59,8 +59,7 @@
 <span class="cabinet-hint" id="keyword-note" role="status">Up to {{ keyword_limits[2] }} keywords, {{ keyword_limits[0] }}–{{ keyword_limits[1] }} characters each.</span>
 </div>
 
-<label class="cabinet-fld u-maxw240" for="lead-limit">Leads to find and process<input class="cabinet-inp" id="lead-limit" type="number" name="lead_limit" form="business-form" min="1" max="{{ lead_max or 1 }}" step="1" inputmode="numeric" value="{{ business.lead_limit or '' }}"{% if not lead_max %} disabled{% endif %} aria-describedby="lead-hint"></label>
-<span class="cabinet-hint" id="lead-hint">{% if lead_max %}A whole number from 1 to {{ lead_max }}.{% else %}Lead search is included in Pro{% endif %}</span>
+<label class="cabinet-fld u-maxw240" for="lead-limit">Leads to find and process<input class="cabinet-inp" id="lead-limit" type="number" name="lead_limit" form="business-form" min="1" max="{{ lead_max or 1 }}" step="1" inputmode="numeric" value="{{ business.lead_limit or '' }}"{% if not lead_max %} disabled{% endif %} aria-describedby="lead-hint"><span class="cabinet-hint" id="lead-hint">{% if lead_max %}A whole number from 1 to {{ lead_max }}.{% else %}Lead search is included in Pro{% endif %}</span></label>
 </section>
 
 <section id="mail" class="cabinet-sec card">
@@ -196,12 +195,15 @@
 <section id="docs" class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>Documents</h2><p>Price lists, terms, brochures. The agent answers clients only from these.</p></div>
 {% if material_error %}<p class="cabinet-hint" role="alert">{{ material_error }}</p>{% endif %}
-<div class="cabinet-drop">
+<div class="cabinet-drop" id="materials-drop">
 <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#958f83" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
-<div class="u-col u-gap2 u-flex1"><span class="u-strong">PDF, Word, Excel, CSV or images, up to 10&nbsp;MB</span>
-<form method="post" action="/app/settings/materials/upload" enctype="multipart/form-data" class="u-flex u-gap8 u-mt6"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="file" name="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg" required><button type="submit" class="secondary">Browse &amp; upload</button></form>
-</div>
-<details><summary class="secondary">Add a link</summary>
+<div class="u-col u-gap2"><span class="u-strong">Drop files here</span><span class="cabinet-hint" id="materials-drop-hint">PDF, Word, Excel, CSV or images, up to 10&nbsp;MB</span></div>
+<form method="post" action="/app/settings/materials/upload" enctype="multipart/form-data" class="u-contents" id="materials-upload-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="file" id="materials-file" name="file" class="u-visually-hidden" accept=".pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg" required>
+<label class="secondary u-h36 u-ml-auto" for="materials-file">Browse</label>
+<noscript><button type="submit" class="secondary u-h36">Upload</button></noscript>
+</form>
+<details><summary class="secondary u-h36">Add a link</summary>
 <form method="post" action="/app/settings/materials/link" class="u-mt10 u-flex u-gap8"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="url" class="cabinet-inp" name="url" placeholder="https://" maxlength="500" required><button type="submit" class="secondary">Add</button></form>
 </details>
 </div>
@@ -245,8 +247,7 @@
 <li>Webflow: Site Settings &rarr; Custom Code &rarr; Footer Code &rarr; paste &rarr; Publish.</li>
 <li>GoDaddy: Website Builder &rarr; Settings &rarr; Header/Footer code &rarr; Footer &rarr; paste.</li>
 </ol>
-<label class="cabinet-fld">Allowed websites<textarea class="cabinet-inp" name="widget_sites" rows="4" placeholder="example.com">{{ business.widget_sites or '' }}</textarea></label>
-<span class="cabinet-hint">One domain per line. Empty means the widget does not answer. Include the host visitors actually use, for example shop.example.com.</span>
+<label class="cabinet-fld">Allowed websites<textarea class="cabinet-inp" name="widget_sites" rows="4" placeholder="example.com">{{ business.widget_sites or '' }}</textarea><span class="cabinet-hint">One domain per line. Empty means the widget does not answer. Include the host visitors actually use, for example shop.example.com.</span></label>
 <label class="checkbox"><input type="checkbox" name="widget_enabled" {% if business.widget_enabled %}checked{% endif %}>Show the chat on allowed websites</label>
 <label class="checkbox"><input type="checkbox" name="widget_notify" {% if business.widget_notify %}checked{% endif %}>Email me when a visitor starts a chat</label>
 <label class="checkbox"><input type="checkbox" name="widget_chat_link" {% if business.widget_chat_link %}checked{% endif %}>Include a personal chat link in reply emails</label>
