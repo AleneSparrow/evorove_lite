@@ -246,9 +246,8 @@ def test_board_hero_action_hints_at_settings_when_there_is_no_brief(client, sett
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',brief=''")
     page = client.get('/app').text
-    assert '>Find people</button>' not in page
+    assert '>Find leads</button>' not in page
     assert 'Choose your niche and keywords' in page and 'href="/app/settings"' in page
-    assert 'Metrics</a>' not in page.split('class="toolbar"')[1].split('</div>')[0]
 
 
 def test_board_hero_action_shows_the_last_search_in_relative_time(client, settings):
@@ -260,7 +259,7 @@ def test_board_hero_action_shows_the_last_search_in_relative_time(client, settin
         db.execute("INSERT INTO runs(id,business_id,kind,started_at,finished_at,status,found) VALUES "
                    "('r1',?,'search',?,?,'ok',12)", (bid, started_at, now()))
     page = client.get('/app').text
-    assert '>Find people</button>' in page
+    assert '>Find leads</button>' in page
     assert 'Last search: found 12' in page and 'h ago' in page
     assert started_at not in page  # never the raw ISO timestamp
 

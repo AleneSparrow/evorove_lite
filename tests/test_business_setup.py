@@ -463,7 +463,7 @@ def test_find_people_works_from_keywords_without_a_brief(client, settings, monke
     assert response.status_code == 400 and 'Choose your niche and keywords in Settings first' in response.text
     assert 'Choose your niche and keywords' in client.get('/app').text
     save(client, niche=JANITORIAL, keywords='office cleaning')
-    assert '>Find people</button>' in client.get('/app').text
+    assert '>Find leads</button>' in client.get('/app').text
     called = []
     monkeypatch.setattr(scheduler.search, 'run_search', lambda business_id: called.append(business_id) or [])
     assert form(client, '/app', '/app/find-people').status_code == 303

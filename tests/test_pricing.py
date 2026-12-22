@@ -30,7 +30,7 @@ def test_search_is_active_pro_only(client, settings, monkeypatch, plan, status, 
     activate(settings, plan, status)
     monkeypatch.setattr('app.main.search.run_search', lambda *args, **kwargs: [])
     page = client.get('/app')
-    assert ('>Find people</button>' in page.text) == allowed
+    assert ('>Find leads</button>' in page.text) == allowed
     if not allowed:
         assert 'Lead search is in Pro' in page.text
         assert 'href="/app/billing"' in page.text
@@ -70,7 +70,7 @@ def test_add_one_uses_owner_evidence_and_cold_pipeline(client, settings, plan):
         assert row['source_url'] == 'owner'
         assert db.execute('SELECT count(*) FROM messages').fetchone()[0] == 0
     assert 'Source: your note' in client.get('/app/people/' + row['id']).text
-    assert 'Add contacts' in client.get('/app').text
+    assert 'Add contact' in client.get('/app').text
 
 
 def upload(client, text):

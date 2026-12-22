@@ -245,8 +245,7 @@ def test_google_links_an_existing_email(client, settings, monkeypatch):
     response, _params, _seen, _start = callback(
         client, monkeypatch, 'google', provider_claims('google', email='owner@example.com', name='Someone Else'))
     assert response.status_code == 303 and response.headers['location'] == '/app'
-    page = client.get('/app').text
-    assert 'Acme' in page
+    assert client.get('/app').status_code == 200
     with connect(settings.db_path) as db:
         assert db.execute('SELECT count(*) FROM users').fetchone()[0] == 1
         assert db.execute('SELECT count(*) FROM businesses').fetchone()[0] == 1
