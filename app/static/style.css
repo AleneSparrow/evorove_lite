@@ -526,7 +526,7 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 .fact-row .fact-category{flex:0 0 200px;color:var(--muted);font-size:0.9em;padding-top:4px}
 .fact-source{display:block;font-size:11px;color:var(--muted);text-transform:none;font-weight:400;margin-top:2px}
 .fact-form{display:flex;gap:8px;align-items:flex-start;margin:0;flex:1;min-width:0}
-.fact-text{flex:1;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text);font:inherit;resize:none;overflow:hidden;white-space:pre-wrap;field-sizing:content;min-height:0}
+.fact-text{flex:1;width:100%;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text);font:inherit;resize:none;overflow:hidden;white-space:pre-wrap;field-sizing:content;min-height:0}
 .fact-text:hover{background:var(--inset)}
 .fact-text:focus{background:var(--inset);border-color:var(--line);outline:none}
 .fact-save{flex:none}
@@ -787,4 +787,9 @@ body.cabinet .person-popover{background:var(--chip);border:0;box-shadow:0 24px 6
   .cabinet-crm-search{min-width:0;width:100%}
   .cabinet-save-bar{position:sticky}
   .cabinet-settings-main{padding-bottom:90px}
+  .cabinet-drop{flex-wrap:wrap}
+  .cabinet-drop form{flex-wrap:wrap}
+  .cabinet-drop input[type=file]{max-width:100%}
+  .cabinet-fact-row{flex-wrap:wrap}
+  .cabinet-fact-key{flex-basis:100%}
 }
