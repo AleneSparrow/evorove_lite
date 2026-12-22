@@ -1130,10 +1130,10 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
                       (person['id'], message['message_id'])).fetchone():
             return False
         inbound_id = str(uuid4())
-        db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,gmail_thread_id,created_at)'
-                   " VALUES (?,?,'in',?,?,?,?,?)",
+        db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,gmail_thread_id,web_link,created_at)'
+                   " VALUES (?,?,'in',?,?,?,?,?,?)",
                    (inbound_id, person['id'], message['subject'], text, message['message_id'],
-                    message.get('gmail_thread_id'), now()))
+                    message.get('gmail_thread_id'), message.get('web_link'), now()))
         db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
                    (business_id, person['id'], 'inbound', '', now()))
         db.execute('UPDATE people SET updated_at=? WHERE id=?', (now(), person['id']))

@@ -2,7 +2,7 @@
 <div class="page-heading"><div><p class="eyebrow hot">Results</p><h1>{{ business.name }}</h1><p class="muted">How many people you added, who replied, and what turned into money.</p></div>
 <nav class="results-periods" aria-label="Period">{% for key, label in periods %}<a href="/dashboard?period={{ key }}" {% if period == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav></div>
 {% if empty %}
-<section class="results-empty" role="status"><p>No activity yet. Add contacts to get started.</p><a class="button" href="/app/contacts">Add contacts</a></section>
+<section class="results-empty" role="status"><p>No activity yet. Add contacts to get started.</p><a class="button" href="/app/base">Add contacts</a></section>
 {% else %}
 <section class="results-cards" aria-label="Summary">
 <article class="results-card"><p class="eyebrow">People added</p><strong>{{ people_added }}</strong></article>

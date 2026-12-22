@@ -166,7 +166,7 @@ def fetch_messages(settings, business, cursor):
     listing = _graph_call('GET', GRAPH + '/mailFolders/inbox/messages', settings, business, params={
         '$filter': 'receivedDateTime gt ' + cursor,
         '$orderby': 'receivedDateTime asc',
-        '$select': 'id,receivedDateTime,isDraft',
+        '$select': 'id,receivedDateTime,isDraft,webLink',
         '$top': str(MAX_PER_POLL),
     }).json()
     from . import outreach
@@ -182,6 +182,7 @@ def fetch_messages(settings, business, cursor):
             continue
         message = outreach.parse_email(message_id, response.content)
         message['outlook_id'] = message_id
+        message['web_link'] = item.get('webLink')
         parsed.append(message)
     return parsed, newest
 

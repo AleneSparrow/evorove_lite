@@ -33,7 +33,9 @@ def test_cancelled_access_across_webhook_import_search_and_scheduler(client, set
     live_allowed = bool(ends and billing.utc_date(ends) and datetime.now(timezone.utc) < billing.utc_date(ends))
     assert billing.entitled(row, moment) == allowed
     assert billing.can_search(row, moment) == (allowed and plan == 'pro')
-    response = form(client, '/app/contacts', email='buyer@example.com', note='Manual follow up takes too long')
+    assert billing.can_search(row) == (allowed and plan == 'pro')
+    assert row['subscription_ends_at'] == (billing.utc_date(ends).isoformat() if billing.utc_date(ends) else None)
+    response = form(client, '/app/base', '/app/base/manual', email='buyer@example.com', note='Manual follow up takes too long')
     assert response.status_code == (200 if live_allowed else 403)
     jobs = scheduler.Scheduler(settings)
     calls = []
@@ -103,7 +105,7 @@ def test_unsafe_notes_are_skipped_without_inserting(client, settings, mode, note
     signup(client)
     activate(settings)
     if mode == 'manual':
-        response = form(client, '/app/contacts', email='buyer@example.com', note=note)
+        response = form(client, '/app/base', '/app/base/manual', email='buyer@example.com', note=note)
     else:
         stream = io.StringIO()
         csv.writer(stream).writerows([['email', 'note'], ['buyer@example.com', note],

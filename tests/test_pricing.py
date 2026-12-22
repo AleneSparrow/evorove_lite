@@ -60,7 +60,7 @@ def test_scheduler_search_entitlement_keeps_email_jobs(client, settings, monkeyp
 def test_add_one_uses_owner_evidence_and_cold_pipeline(client, settings, plan):
     signup(client)
     activate(settings, plan)
-    response = form(client, '/app/contacts', email=' Alice@Example.com ', name='Alice',
+    response = form(client, '/app/base', '/app/base/manual', email=' Alice@Example.com ', name='Alice',
                     company='Example', website='https://example.com', role='Owner', us_state='CA', note='Hiring follow-up is taking too long')
     assert response.status_code == 200 and 'Added: 1' in response.text
     with connect(settings.db_path) as db:
@@ -74,8 +74,8 @@ def test_add_one_uses_owner_evidence_and_cold_pipeline(client, settings, plan):
 
 
 def upload(client, text):
-    csrf = re.search('name="csrf" value="([^"]+)"', client.get('/app/contacts').text)[1]
-    return client.post('/app/contacts', data={'csrf':csrf}, files={'csv':('contacts.csv',text,'text/csv')})
+    csrf = re.search('name="csrf" value="([^"]+)"', client.get('/app/base').text)[1]
+    return client.post('/app/base/csv', data={'csrf':csrf}, files={'csv':('contacts.csv',text,'text/csv')})
 
 
 def test_csv_report_validation_dedup_and_suppression(client, settings):
@@ -92,10 +92,11 @@ def test_csv_report_validation_dedup_and_suppression(client, settings):
     text += 'empty@example.com,,,,,,\r\n'
     response = upload(client, text.encode('utf-8'))
     assert response.status_code == 200
-    for value in ('Added: 1', 'Skipped: 4', 'Duplicate email','Suppressed email','Invalid email','Note is required'):
+    # A note is no longer required: the empty-note row is added too, not skipped.
+    for value in ('Added: 2', 'Skipped: 3', 'Already in your contacts','Suppressed email','Invalid email'):
         assert value in response.text
     with connect(settings.db_path) as db:
-        row = db.execute('SELECT company,pain FROM people').fetchone()
+        row = db.execute("SELECT company,pain FROM people WHERE email='alice@example.com'").fetchone()
         assert tuple(row) == ('Example, Inc.', 'Hiring is slow, especially follow-up')
     assert 'Added: 0' in upload(client,text.encode()).text
 
@@ -117,13 +118,13 @@ def test_contacts_are_tenant_scoped_and_owner_only(client, settings):
     with connect(settings.db_path) as db:
         other_bid = db.execute('SELECT business_id FROM users WHERE id=?',(other_user,)).fetchone()[0]
         db.execute('INSERT INTO suppressions VALUES (?,?,?,?)',(other_bid,'shared@example.com','unsubscribe',now()))
-    assert 'Added: 1' in form(client,'/app/contacts',email='shared@example.com',note='A real owner note').text
+    assert 'Added: 1' in form(client,'/app/base','/app/base/manual',email='shared@example.com',note='A real owner note').text
     report = contacts.add(settings,other_bid,[{'email':'shared@example.com','note':'A real owner note'}])
     assert report['skipped'] == 1
     with connect(settings.db_path) as db:
         db.execute("UPDATE users SET role='staff'")
     assert client.get('/app/contacts').status_code == 403
-    assert form(client,'/login','/app/contacts',email='x@example.com',note='A real owner note').status_code == 403
+    assert form(client,'/login','/app/base/manual',email='x@example.com',note='A real owner note').status_code == 403
 
 
 @pytest.mark.parametrize('text', ['name,note\nAlice,Real reason\n', 'email,email,note\na@b.com,a@b.com,Reason\n'])
@@ -136,7 +137,7 @@ def test_invalid_csv_headers_are_rejected(client, settings, text):
 def test_contact_upload_rejects_missing_csrf_and_bad_utf8(client, settings):
     signup(client)
     activate(settings)
-    assert client.post('/app/contacts',files={'csv':('x.csv',b'email,note\na@b.com,Reason')}).status_code == 403
+    assert client.post('/app/base/csv',files={'csv':('x.csv',b'email,note\na@b.com,Reason')}).status_code == 403
     assert upload(client,b'email,note\na@b.com,\xff').status_code == 400
 
 
@@ -157,7 +158,7 @@ def test_imported_starter_contact_follows_existing_first_letter_pipeline(client,
     activate(settings)
     bid = business(settings)['id']
     note = 'their team is losing time on manual follow up'
-    assert 'Added: 1' in form(client,'/app/contacts',email='buyer@example.com',name='Buyer',us_state='NY',note=note).text
+    assert 'Added: 1' in form(client,'/app/base','/app/base/manual',email='buyer@example.com',name='Buyer',us_state='NY',note=note).text
     with connect(settings.db_path) as db:
         db.execute('UPDATE businesses SET smtp_host=?,smtp_user=?,smtp_password_enc=?,postal_address=?,sender_name=?,quiet_start=?,quiet_end=? WHERE id=?',
                    ('smtp.example.com','sales@example.com',encrypt_password(settings,'test-mailbox-password'),
@@ -171,12 +172,21 @@ def test_imported_starter_contact_follows_existing_first_letter_pipeline(client,
         assert db.execute("SELECT count(*) FROM messages WHERE direction='out'").fetchone()[0] == 1
 
 
-def test_contact_validation_reports_bad_website_and_empty_note(client, settings):
+def test_contact_validation_reports_bad_website(client, settings):
     signup(client)
     activate(settings)
-    for patch, reason in [({'website':'http://[invalid'},'Website must be'), ({'note':''},'Note is required')]:
-        response = form(client,'/app/contacts',**({'email':'safe@example.com','note':'Real reason to write'}|patch))
-        assert response.status_code == 200 and 'Added: 0' in response.text and reason in response.text
+    response = form(client,'/app/base','/app/base/manual',email='safe@example.com',website='http://[invalid')
+    assert response.status_code == 200 and 'Added: 0' in response.text and 'Website must be' in response.text
+
+
+def test_a_note_is_no_longer_required_for_manual_contacts(client, settings):
+    signup(client)
+    activate(settings)
+    response = form(client,'/app/base','/app/base/manual',email='safe@example.com')
+    assert response.status_code == 200 and 'Added: 1' in response.text
+    with connect(settings.db_path) as db:
+        row = db.execute("SELECT pain,evidence_quote FROM people WHERE email='safe@example.com'").fetchone()
+        assert row['pain'] == '' and row['evidence_quote'] == ''
 
 
 def test_pro_daily_search_limit_excludes_owner_contacts(client, settings, monkeypatch):

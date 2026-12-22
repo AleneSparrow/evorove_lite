@@ -1,0 +1,36 @@
+{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}Conversations · Evorove{% endblock %}{% block content %}
+<div class="conversations-page">
+<p class="eyebrow">Every reply, in one place.</p>
+<h1>Conversations</h1>
+<div class="conversations-layout">
+<div class="conversations-list-pane">
+<form method="get" action="/app/conversations" class="message-search"><label>Search<input type="text" name="q" value="{{ query }}" placeholder="Name or company" maxlength="200"></label><button>Search</button>{% if query %}<a class="secondary button" href="/app/conversations">Clear</a>{% endif %}</form>
+{% if dialogues %}
+<ul class="dialogue-list">
+{% for item in dialogues %}
+<li class="dialogue-row{% if item.unread %} unread{% endif %}{% if item.id == selected_id %} active{% endif %}"><a href="/app/conversations/{{ item.id|urlencode }}{% if query %}?q={{ query|urlencode }}{% endif %}">
+<strong>{{ item.company }}</strong>{% if item.contact %}<span class="dialogue-contact"> · {{ item.contact }}</span>{% endif %}
+{% if item.unread %}<span class="badge-new">New reply</span>{% endif %}
+<p class="dialogue-preview">{{ item.preview }}</p>
+<time>{{ item.last_at }}</time>
+</a></li>
+{% endfor %}
+</ul>
+{% else %}
+<p class="empty">No conversations yet. They appear here once the agent writes to a lead.</p>
+{% endif %}
+</div>
+<div class="conversations-thread-pane">{% if thread_person %}<h2>{{ thread_person.company }}</h2><p class="muted">{{ thread_person.name or thread_person.email }}{% if thread_person.email and thread_person.name %} · {{ thread_person.email }}{% endif %}</p>
+<section class="chat-thread">
+{% for message in messages %}
+{% if message.mailbox_url %}<a class="message {{ message.direction }}" href="{{ message.mailbox_url }}" target="_blank" rel="noopener noreferrer">{% else %}<div class="message {{ message.direction }}">{% endif %}{% if message.subject and loop.first %}<p class="message-subject">{{ message.subject }}</p>{% endif %}<p class="message-body">{{ message.body }}</p><time>{{ message.created_at }}</time>{% if message.mailbox_url %}</a>{% else %}</div>{% endif %}
+{% else %}
+<p class="empty">No messages yet.</p>
+{% endfor %}
+</section>
+{% if not mailbox_url %}<p class="field-hint">Connected over IMAP/SMTP — check that mailbox directly to see this thread there.</p>{% endif %}
+{% endif %}</div>
+</div>
+<a href="/app">Back to board</a>
+</div>
+{% endblock %}
