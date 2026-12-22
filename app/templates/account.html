@@ -5,7 +5,7 @@
 {% if request.query_params.get('photo') == 'saved' %}<p role="status">Photo updated.</p>{% endif %}
 {% if request.query_params.get('email') == 'sent' %}<p role="status">Confirmation link sent. Check that inbox.</p>{% elif request.query_params.get('email') == 'confirmed' %}<p role="status">Email confirmed.</p>{% endif %}
 {% if request.query_params.get('password') == 'changed' %}<p role="status">Password changed.</p>{% endif %}
-{% if request.query_params.get('signin') == 'removed' %}<p role="status">Sign-in method removed.</p>{% endif %}
+{% if request.query_params.get('signin') == 'removed' %}<p role="status">Disconnected.</p>{% endif %}
 
 <div class="u-col u-gap20 u-maxw760">
 
@@ -42,9 +42,9 @@
 <form method="post" action="/account/email" class="u-flex u-gap8 u-mt10"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kind" value="add"><input class="cabinet-inp" type="email" name="email" placeholder="second@address.com" required><button type="submit" class="secondary">Send link</button></form>
 </details>
 <div class="cabinet-divider"></div>
-{% for method in sign_in_methods %}
+{% for method in sign_in_methods if method.provider != 'password' %}
 <div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">{{ method.label }}</span><span class="cabinet-hint">{{ method.email }}</span></div>
-{% if method.removable %}<form method="post" action="/account/sign-in/{{ method.provider }}/unlink" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Unlink</button></form>{% elif method.provider != 'password' %}<span class="cabinet-hint u-ml-auto">Only way in</span>{% endif %}
+{% if method.removable %}<form method="post" action="/account/sign-in/{{ method.provider }}/unlink" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Unlink</button></form>{% else %}<span class="cabinet-hint u-ml-auto">Only way in</span>{% endif %}
 </div>
 {% endfor %}
 {% if has_password %}
@@ -64,11 +64,24 @@
 
 <section class="cabinet-sec card">
 <div class="cabinet-sec-head"><h2>Two-step sign-in</h2><p>We text a code to your phone when you log in from a new device.</p></div>
-<form method="post" action="/account/2fa" class="cabinet-two u-items-end">
+{% if request.query_params.get('2fa') == 'enabled' %}<p role="status">Two-step sign-in is on.</p>{% endif %}
+{% if me.twofa_enabled %}
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">On</span><span class="cabinet-hint">Texting codes to {{ me.phone }}</span></div>
+<form method="post" action="/account/2fa/disable" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Turn off</button></form>
+</div>
+{% elif twofa_pending_code %}
+<form method="post" action="/account/2fa/confirm" class="cabinet-two u-items-end"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="code_id" value="{{ twofa_pending_code }}">
+<label class="cabinet-fld">Code we texted you<input class="cabinet-inp" type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label>
+<button type="submit" class="btn pri u-justify-self-start">Confirm</button>
+</form>
+{% if twofa_error %}<span class="cabinet-hint" role="alert">That code didn&rsquo;t match. Try again.</span>{% endif %}
+{% else %}
+<form method="post" action="/account/2fa" class="cabinet-two u-items-end"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label class="cabinet-fld">Phone number<input class="cabinet-inp" type="tel" name="phone" placeholder="+1 555 0100" value="{{ me.phone or '' }}"{% if not twofa_available %} disabled{% endif %}></label>
 <button type="submit" class="btn pri u-justify-self-start"{% if not twofa_available %} disabled{% endif %}>Send code</button>
 </form>
 <span class="cabinet-hint">{% if twofa_available %}Off until you confirm your phone.{% else %}Coming soon.{% endif %}</span>
+{% endif %}
 </section>
 
 <section class="cabinet-sec card">

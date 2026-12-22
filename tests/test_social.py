@@ -353,8 +353,8 @@ def test_unlink_google_keeps_password_login(client, settings, monkeypatch):
     removed = form(client, '/account', '/account/sign-in/google/unlink')
     assert removed.status_code == 303 and removed.headers['location'] == '/account?signin=removed'
     page = client.get(removed.headers['location']).text
-    assert 'Sign-in method removed.' in page
-    assert 'Email and password' in page
+    assert 'Disconnected.' in page
+    assert page.count('Email and password') == 0
     assert 'Unlink' not in page
     with connect(settings.db_path) as db:
         assert db.execute('SELECT count(*) FROM auth_identities').fetchone()[0] == 0

@@ -14,7 +14,8 @@ def test_account_page_shows_profile_and_sign_in(client, settings):
     page = client.get('/account').text
     assert 'owner@example.com' in page
     assert 'Main email' in page
-    assert 'Email and password' in page
+    assert 'Password' in page
+    assert page.count('Email and password') == 0
     assert 'Coming soon' in page  # two-step, no Twilio keys
     assert 'Anthropic' not in page
 

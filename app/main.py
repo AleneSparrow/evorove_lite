@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import account, auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, facts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, social, widget
+from . import account, auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, facts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, sms, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -250,6 +250,9 @@ def create_app(settings=None, *, scheduler_enabled=True):
         auth.start_session(s, user_id, response)
         return response
 
+    def _twofa_serializer(s):
+        return URLSafeTimedSerializer(s.secret, salt="login-2fa")
+
     @app.post("/login")
     async def login(request: Request):
         fields = await form(request)
@@ -258,8 +261,59 @@ def create_app(settings=None, *, scheduler_enabled=True):
         if len(password) > 1024:
             raise HTTPException(400, "Password is too long")
         user_id = await run_in_threadpool(auth.login, s, fields.get("email", ""), password, auth.client_ip(request))
+
+        def challenge_or_none():
+            with connect(s.db_path) as db:
+                user_row = db.execute('SELECT phone, twofa_enabled FROM users WHERE id=?', (user_id,)).fetchone()
+                if not user_row or not user_row['twofa_enabled']:
+                    return None
+                device_token = request.cookies.get(sms.DEVICE_COOKIE, '')
+                if sms.is_trusted_device(db, user_id, device_token):
+                    return None
+                code_id, code = sms.issue_code(db, user_id, user_row['phone'], 'login')
+            return code_id, code, user_row['phone']
+
+        challenge = await run_in_threadpool(challenge_or_none)
+        if challenge:
+            code_id, code, phone = challenge
+            twilio = sms.provider(s)
+            if twilio:
+                await run_in_threadpool(twilio.send_code, phone, code)
+            token = _twofa_serializer(s).dumps({'u': user_id, 'c': code_id})
+            return RedirectResponse(f'/login/2fa?token={token}', status_code=303)
         response = RedirectResponse("/app", status_code=303)
         auth.start_session(s, user_id, response)
+        return response
+
+    @app.get('/login/2fa')
+    def login_2fa_page(request: Request):
+        return render(request, 'two_step.html', token=request.query_params.get('token', ''),
+                      error=request.query_params.get('error') == '1')
+
+    @app.post('/login/2fa')
+    async def login_2fa_verify(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        token = fields.get('token', '')
+        try:
+            payload = _twofa_serializer(s).loads(token, max_age=600)
+        except BadSignature:
+            raise HTTPException(400, 'That link expired. Log in again.') from None
+        user_id, code_id = payload.get('u'), payload.get('c')
+
+        def verify():
+            with connect(s.db_path) as db:
+                return sms.verify_code(db, code_id, user_id, fields.get('code', ''))
+
+        if not await run_in_threadpool(verify):
+            return RedirectResponse(f'/login/2fa?token={token}&error=1', status_code=303)
+        response = RedirectResponse("/app", status_code=303)
+        auth.start_session(s, user_id, response)
+        device_token = request.cookies.get(sms.DEVICE_COOKIE) or secrets.token_urlsafe(32)
+        with connect(s.db_path) as db:
+            sms.trust_device(db, user_id, device_token)
+        response.set_cookie(sms.DEVICE_COOKIE, device_token, max_age=sms.DEVICE_MAX_AGE,
+                             httponly=True, secure=True, samesite="lax")
         return response
 
     @app.get("/auth/{provider}/start")
@@ -322,15 +376,13 @@ def create_app(settings=None, *, scheduler_enabled=True):
         await run_in_threadpool(auth.reset_password, s, fields.get("token", ""), fields.get("password", ""))
         return RedirectResponse("/login", status_code=303)
 
-    def twilio_configured(s):
-        return bool(s.get('TWILIO_ACCOUNT_SID') and s.get('TWILIO_AUTH_TOKEN') and s.get('TWILIO_FROM'))
-
     @app.get('/account')
     def account_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
         business = board.business(s, bid)
+        pending_code = request.query_params.get('2fa_code') if request.query_params.get('2fa') == 'pending' else None
         return render(request, 'account.html', **board.sidebar(s, bid, user),
                       me=user, has_photo=bool(user.get('photo_path')),
                       plan_label='TRIAL' if billing.is_on_trial(business) else (business.get('plan') or 'starter').upper(),
@@ -338,7 +390,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       oauth_label=next((m['label'] for m in auth.sign_in_methods(s, user['id']) if m['provider'] != 'password'), 'Google'),
                       sign_in_methods=auth.sign_in_methods(s, user['id']),
                       secondary_emails=account.secondary_emails(s, user['id']),
-                      twofa_available=twilio_configured(s))
+                      twofa_available=sms.configured(s), twofa_pending_code=pending_code,
+                      twofa_error=request.query_params.get('2fa_error') == '1')
 
     @app.post('/account/profile')
     async def account_profile(request: Request):
@@ -421,11 +474,30 @@ def create_app(settings=None, *, scheduler_enabled=True):
 
     @app.post('/account/2fa')
     async def account_2fa(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        code_id = await run_in_threadpool(account.request_2fa_enable, s, user['id'], fields.get('phone', ''))
+        return RedirectResponse(f'/account?2fa=pending&2fa_code={code_id}', status_code=303)
+
+    @app.post('/account/2fa/confirm')
+    async def account_2fa_confirm(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        code_id = fields.get('code_id', '')
+        ok = await run_in_threadpool(account.confirm_2fa_enable, s, user['id'], code_id, fields.get('code', ''))
+        if not ok:
+            return RedirectResponse(f'/account?2fa=pending&2fa_code={code_id}&2fa_error=1', status_code=303)
+        return RedirectResponse('/account?2fa=enabled', status_code=303)
+
+    @app.post('/account/2fa/disable')
+    async def account_2fa_disable(request: Request):
         await form(request)
-        auth.current_user(request.app.state.settings, request)
-        # Sending the actual SMS code is not built yet -- only Twilio's presence
-        # is checked anywhere else. Keep this honest rather than pretend to send one.
-        raise HTTPException(503, 'Two-step sign-in is coming soon')
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(account.disable_2fa, s, user['id'])
+        return RedirectResponse('/account?saved=1', status_code=303)
 
     @app.post('/account/export')
     async def account_export(request: Request):

@@ -1,11 +1,13 @@
 """The /account page (2026-12 redesign): the owner's own profile and photo,
-sign-in methods (moved here from Settings), two-step sign-in (inert until
-Twilio keys exist), privacy controls, data export and account deletion.
+sign-in methods (moved here from Settings), two-step sign-in by SMS (only
+once TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_FROM are set -- see app/sms.py),
+privacy controls, data export and account deletion.
 """
 import csv
 import io
 import json
 import os
+import re
 import smtplib
 import ssl
 import zipfile
@@ -69,6 +71,41 @@ def update_profile(settings, user_id, display_name, timezone_name):
 def set_product_news(settings, user_id, enabled):
     with connect(settings.db_path) as db:
         db.execute('UPDATE users SET product_news_opt_in=? WHERE id=?', (1 if enabled else 0, user_id))
+
+
+PHONE_RE = re.compile(r'^[0-9+().\-\s]{5,40}$')
+
+
+def request_2fa_enable(settings, user_id, phone):
+    """Text a code to the phone number, ready for confirm_2fa_enable."""
+    from . import sms
+    phone = (phone or '').strip()
+    if not PHONE_RE.match(phone):
+        raise HTTPException(400, 'Enter a valid phone number')
+    twilio = sms.provider(settings)
+    if not twilio:
+        raise HTTPException(503, 'Two-step sign-in is coming soon')
+    with connect(settings.db_path) as db:
+        code_id, code = sms.issue_code(db, user_id, phone, 'enable')
+    twilio.send_code(phone, code)
+    return code_id
+
+
+def confirm_2fa_enable(settings, user_id, code_id, code):
+    """True and the phone now saved + two-step turned on, or False on a bad code."""
+    from . import sms
+    with connect(settings.db_path) as db:
+        if not sms.verify_code(db, code_id, user_id, code):
+            return False
+        phone = sms.code_phone(db, code_id, user_id)
+        db.execute('UPDATE users SET twofa_enabled=1, phone=? WHERE id=?', (phone, user_id))
+    return True
+
+
+def disable_2fa(settings, user_id):
+    with connect(settings.db_path) as db:
+        db.execute('UPDATE users SET twofa_enabled=0 WHERE id=?', (user_id,))
+        db.execute('DELETE FROM trusted_devices WHERE user_id=?', (user_id,))
 
 
 def change_password(settings, user, current_password, new_password):
