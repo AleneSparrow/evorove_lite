@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, chat, contacts, gmail, keys, outlook, outreach, parser, search, social, widget
+from . import auth, billing, board, business_setup, calendar, catalog, chat, contacts, gmail, keys, naics, outlook, outreach, parser, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -538,8 +538,11 @@ def create_app(settings=None, *, scheduler_enabled=True):
             extra = calendar.settings_view(db, raw, s)
         key = widget.ensure_key(s, bid)
         error_code = request.query_params.get('mailbox_error')
+        chosen_naics = business_setup.niche(raw['niche'])
         return render(request, 'settings.html', **extra,
-                      niches=business_setup.niches(),
+                      naics_code=raw['niche'] or '',
+                      naics_label=chosen_naics['label'] if chosen_naics else '',
+                      naics_path=naics.path_label(raw['niche']) if raw['niche'] else '',
                       keywords=business_setup.stored_keywords(raw),
                       keyword_limits=(business_setup.KEYWORD_MIN, business_setup.KEYWORD_MAX, business_setup.MAX_KEYWORDS),
                       lead_max=business_setup.lead_limit_max(raw, s),
@@ -554,6 +557,31 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       replace_key=request.query_params.get('replace') == '1',
                       key_status=request.query_params.get('key'),
                       widget_snippet=widget.snippet(s, key))
+
+    @app.get('/app/settings/naics/tree')
+    def naics_tree(request: Request):
+        auth.current_user(request.app.state.settings, request)
+        return JSONResponse(naics.tree())
+
+    @app.get('/app/settings/naics/search')
+    def naics_search(request: Request, q: str = ''):
+        auth.current_user(request.app.state.settings, request)
+        return JSONResponse(naics.search(q))
+
+    @app.get('/app/settings/naics/{code}/keywords')
+    def naics_keyword_defaults(request: Request, code: str):
+        s = request.app.state.settings
+        auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            defaults = catalog.keywords_for(db, code)
+        return JSONResponse(defaults or {'keywords': None})
+
+    @app.get('/app/settings/keyword-hints')
+    def keyword_hints(request: Request, q: str = ''):
+        s = request.app.state.settings
+        auth.current_user(s, request)
+        with connect(s.db_path) as db:
+            return JSONResponse(catalog.search_hints(db, q))
 
     @app.get('/app/settings/calendar/connect')
     def calendar_connect(request: Request):

@@ -41,19 +41,29 @@
 <form id="business-form" method="post" action="/app/settings"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
 
 <fieldset class="setup-section" id="niche-and-search"><legend>Niche and search</legend>
-<label for="niche-select">Your niche</label>
-<select id="niche-select" name="niche" form="business-form">
-<option value="">Choose your niche</option>
-{% for item in niches %}<option value="{{ item.id }}" data-keywords='{{ item.keywords|tojson }}'{% if business.niche == item.id %} selected{% endif %}>{{ item.label }}</option>{% endfor %}
-</select>
+<label id="naics-label">Select your industry</label>
+<div class="naics-picker" id="naics-picker">
+<button type="button" class="naics-trigger" id="naics-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="naics-panel" aria-labelledby="naics-label naics-trigger">{{ naics_path or 'Select your industry' }}</button>
+<div class="naics-panel" id="naics-panel" hidden>
+<input type="search" id="naics-search" placeholder="Search by name, e.g. “janitorial”" autocomplete="off" aria-label="Search industries">
+<div class="naics-results" id="naics-results" hidden></div>
+<div class="naics-browse" id="naics-browse"></div>
+</div>
+</div>
+<input type="hidden" id="naics-code" name="niche" form="business-form" value="{{ naics_code }}">
+<noscript><label>NAICS code (6 digits)<input type="text" name="niche_text" form="business-form" value="{{ naics_code }}" pattern="[0-9]{6}" maxlength="6"></label></noscript>
+<p class="field-hint" id="naics-hint">{% if naics_path %}{{ naics_path }}{% else %}Choose a sector, then drill down to a specific industry.{% endif %}</p>
 <div class="keywords" id="keywords" data-min="{{ keyword_limits[0] }}" data-max="{{ keyword_limits[1] }}" data-limit="{{ keyword_limits[2] }}">
 <p class="keywords-label" id="keywords-label">Search keywords</p>
 <ul class="chips" id="keyword-chips" aria-labelledby="keywords-label">{% for word in keywords %}<li class="chip"><span>{{ word }}</span><button type="button" class="chip-remove" data-keyword="{{ word }}" aria-label="Remove {{ word }}">×</button></li>{% endfor %}</ul>
-<p class="field-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose a niche or add your own.</p>
+<p class="field-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose an industry or add your own.</p>
 <input type="hidden" id="keywords-value" name="keywords" form="business-form" value="{{ keywords|join('\n') }}">
 <noscript><label>Search keywords, one per line<textarea name="keywords_text" form="business-form" rows="6">{{ keywords|join('\n') }}</textarea></label></noscript>
 <label for="add-keyword">Add keyword</label>
-<div class="keyword-add"><input id="add-keyword" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done"><button type="submit" id="add-keyword-button" class="secondary" form="business-form">Add</button></div>
+<div class="keyword-add-wrap">
+<div class="keyword-add"><input id="add-keyword" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done" placeholder="Type a keyword and press Enter" role="combobox" aria-expanded="false" aria-controls="keyword-suggestions" aria-autocomplete="list"><button type="submit" id="add-keyword-button" class="secondary" form="business-form">Add</button></div>
+<ul class="keyword-suggestions" id="keyword-suggestions" hidden></ul>
+</div>
 <p class="field-hint" id="keyword-note" role="status">Up to {{ keyword_limits[2] }} keywords, {{ keyword_limits[0] }}–{{ keyword_limits[1] }} characters each.</p>
 </div>
 <label for="lead-limit">Leads to find and process</label>
@@ -101,7 +111,7 @@
 
 <fieldset class="setup-section" id="welcome-email-section"><legend>Welcome email</legend>
 {% set welcome_text = business.welcome_email or '' %}{% include 'welcome_box.html' %}
-{% if ai_ready %}<button type="button" class="secondary help-write" hx-post="/app/settings/welcome-draft" hx-include="#welcome-email, #niche-select, #keywords-value, #business-form [name=csrf]" hx-target="#welcome-box" hx-swap="outerHTML">Help me write</button>
+{% if ai_ready %}<button type="button" class="secondary help-write" hx-post="/app/settings/welcome-draft" hx-include="#welcome-email, #naics-code, #keywords-value, #business-form [name=csrf]" hx-target="#welcome-box" hx-swap="outerHTML">Help me write</button>
 {% else %}<button type="button" class="secondary help-write" disabled aria-describedby="help-write-hint">Help me write</button><p class="field-hint" id="help-write-hint">Add your Anthropic API key in Settings</p>{% endif %}
 </fieldset>
 
@@ -160,6 +170,7 @@
 <button>Save widget settings</button></form>
 <form method="post" action="/app/settings/widget-key"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reissue public key</button></form>
 <p class="field-hint">Reissuing stops the old embed line until you paste the new one.</p>
+<script src="/static/naics_picker.js" defer></script>
 <script src="/static/settings.js" defer></script>
 <section class="calendar-settings">
 <h2>Calendar</h2>

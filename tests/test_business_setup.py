@@ -34,38 +34,61 @@ def mail_ok(monkeypatch):
     return calls
 
 
-# --- niche and keywords ------------------------------------------------------------
+# --- industry (NAICS) and keywords ---------------------------------------------------
 
-def test_niche_list_comes_from_niches_json(client):
+JANITORIAL = '561720'  # Janitorial Services
+PACKAGING = '561910'  # Packaging and Labeling Services
+WEB_DEV = '541511'  # Custom Computer Programming Services
+
+
+def test_naics_tree_and_search_require_login(client):
+    assert client.get('/app/settings/naics/tree').status_code == 303
+    assert client.get('/app/settings/naics/search', params={'q': 'janitorial'}).status_code == 303
+    assert client.get(f'/app/settings/naics/{JANITORIAL}/keywords').status_code == 303
+
+
+def test_naics_keyword_defaults_are_insufficient_data_until_the_parser_pushes_them(client):
     signup(client)
-    page = client.get('/app/settings').text
-    for item in business_setup.niches():
-        assert f'value="{item["id"]}"' in page and item['label'] in page
-    assert {item['id'] for item in business_setup.niches()} >= {
-        'commercial-cleaning', 'packaging-supplier', 'web-design-agency'}
+    assert client.get(f'/app/settings/naics/{JANITORIAL}/keywords').json() == {'keywords': None}
 
 
-def test_choosing_a_niche_fills_its_default_keywords(client, settings):
+def test_naics_tree_and_search_are_served_for_the_picker(client):
     signup(client)
-    assert save(client, niche='packaging-supplier').status_code == 303
-    assert business(settings)['niche'] == 'packaging-supplier'
-    assert keywords(settings) == ['shipping boxes', 'custom packaging', 'ecommerce brand', 'subscription box']
+    tree = client.get('/app/settings/naics/tree').json()
+    assert any(sector['code'] == '56' for sector in tree)  # Administrative and Support Services
+    hits = client.get('/app/settings/naics/search', params={'q': 'janitorial'}).json()
+    assert any(hit['code'] == JANITORIAL for hit in hits)
+    assert 'Services to Buildings' in hits[0]['path']
+    assert client.get('/app/settings/naics/search', params={'q': ''}).json() == []
+
+
+def test_choosing_an_industry_saves_the_6_digit_code_and_renders_its_path(client, settings):
+    signup(client)
+    assert save(client, niche=JANITORIAL, keywords='office cleaning').status_code == 303
+    assert business(settings)['niche'] == JANITORIAL
     page = client.get('/app/settings').text
-    assert 'aria-label="Remove shipping boxes"' in page
-    assert 'value="shipping boxes\ncustom packaging\necommerce brand\nsubscription box"' in page
+    assert 'value="' + JANITORIAL + '"' in page
+    assert business_setup.naics.path_label(JANITORIAL) in page
+
+
+def test_an_industry_must_be_a_real_6_digit_leaf_code(client, settings):
+    signup(client)
+    assert save(client, niche='56').status_code == 400  # a sector, not a national industry
+    assert save(client, niche='not-a-code').status_code == 400
+    assert business(settings)['niche'] is None
 
 
 def test_keywords_add_remove_and_case_insensitive_duplicates(client, settings):
     signup(client)
-    assert save(client, niche='packaging-supplier',
+    assert save(client, niche=PACKAGING,
                 keywords='shipping boxes\nCustom Packaging\n custom   packaging \nmailer boxes').status_code == 303
     assert keywords(settings) == ['shipping boxes', 'Custom Packaging', 'mailer boxes']
-    # Removing a chip posts the list without it; the niche defaults do not come back.
-    assert save(client, niche='packaging-supplier', keywords='mailer boxes').status_code == 303
+    # Removing a chip posts the list without it.
+    assert save(client, niche=PACKAGING, keywords='mailer boxes').status_code == 303
     assert keywords(settings) == ['mailer boxes']
     # The Add field without JavaScript appends one keyword, still de-duplicated.
-    assert save(client, niche='packaging-supplier', keywords='mailer boxes', add_keyword='Pallet wrap').status_code == 303
-    assert save(client, niche='packaging-supplier', keywords='mailer boxes\nPallet wrap', add_keyword='PALLET WRAP').status_code == 303
+    assert save(client, niche=PACKAGING, keywords='mailer boxes', add_keyword='Pallet wrap').status_code == 303
+    assert save(client, niche=PACKAGING, keywords='mailer boxes\nPallet wrap', add_keyword='PALLET WRAP').status_code == 303
     assert keywords(settings) == ['mailer boxes', 'Pallet wrap']
     # <noscript> textarea wins over the hidden field when it is posted.
     assert save(client, keywords='ignored', keywords_text='one keyword\ntwo keyword').status_code == 303
@@ -295,7 +318,7 @@ def test_welcome_email_saves_up_to_3000_characters(client, settings):
 def test_help_me_write_fills_the_textarea_and_saves_nothing(client, settings, monkeypatch):
     signup(client)
     enable_ai(settings)
-    save(client, niche='commercial-cleaning', welcome_email='Old saved text')
+    save(client, niche=JANITORIAL, welcome_email='Old saved text')
     calls = []
 
     def fake_ask(system, user, *, schema=None, purpose, business_id, **kwargs):
@@ -305,12 +328,12 @@ def test_help_me_write_fills_the_textarea_and_saves_nothing(client, settings, mo
     page = client.get('/app/settings').text
     assert 'hx-post="/app/settings/welcome-draft"' in page
     response = form(client, '/app/settings', '/app/settings/welcome-draft', welcome_email='My rough idea',
-                    niche='commercial-cleaning', keywords='office cleaning\njanitorial services')
+                    niche=JANITORIAL, keywords='office cleaning\njanitorial services')
     assert response.status_code == 200
     assert 'id="welcome-box"' in response.text
     assert 'Hi {first_name}, a short &lt;draft&gt; about office cleaning.</textarea>' in response.text
     assert calls[0]['purpose'] == 'welcome_draft'
-    assert 'NICHE: Commercial cleaning' in calls[0]['user']
+    assert 'NICHE: Janitorial Services' in calls[0]['user']
     assert 'KEYWORDS: office cleaning, janitorial services' in calls[0]['user']
     assert 'My rough idea' in calls[0]['user']
     for rule in ('120 words', 'prices', 'discounts', 'guarantees', 'links', '{first_name}'):
@@ -381,16 +404,16 @@ def test_scheduler_tick_follows_the_agent_switch(client, settings, monkeypatch):
 # --- search bridge ------------------------------------------------------------------------
 
 def test_search_text_prefers_brief_then_niche_keywords():
-    assert board.search_text({'brief': ' US dentists ', 'niche': 'web-design-agency',
+    assert board.search_text({'brief': ' US dentists ', 'niche': WEB_DEV,
                               'search_keywords': '["a b"]'}) == 'US dentists'
-    assert board.search_text({'brief': '', 'niche': 'web-design-agency',
+    assert board.search_text({'brief': '', 'niche': WEB_DEV,
                               'search_keywords': '["website redesign", "online store"]'}) == \
-        'Web design agency: website redesign, online store'
+        'Custom Computer Programming Services: website redesign, online store'
     assert board.search_text({'brief': None, 'niche': None, 'search_keywords': '["roofers"]'}) == 'roofers'
-    assert board.search_text({'brief': '', 'niche': 'web-design-agency', 'search_keywords': None}) == ''
-    rows = search.materials_for({'brief': '', 'offer_text': '', 'niche': 'packaging-supplier',
+    assert board.search_text({'brief': '', 'niche': WEB_DEV, 'search_keywords': None}) == ''
+    rows = search.materials_for({'brief': '', 'offer_text': '', 'niche': PACKAGING,
                                  'search_keywords': '["shipping boxes"]'})
-    assert rows == [('brief', 'Packaging supplier: shipping boxes')]
+    assert rows == [('brief', 'Packaging and Labeling Services: shipping boxes')]
 
 
 def test_find_people_works_from_keywords_without_a_brief(client, settings, monkeypatch):
@@ -403,7 +426,7 @@ def test_find_people_works_from_keywords_without_a_brief(client, settings, monke
     response = form(client, '/app', '/app/find-people')
     assert response.status_code == 400 and 'Choose your niche and keywords in Settings first' in response.text
     assert 'Choose your niche and keywords' in client.get('/app').text
-    save(client, niche='commercial-cleaning')
+    save(client, niche=JANITORIAL, keywords='office cleaning')
     assert '>Find people</button>' in client.get('/app').text
     called = []
     monkeypatch.setattr(scheduler.search, 'run_search', lambda business_id: called.append(business_id) or [])

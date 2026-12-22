@@ -1,5 +1,5 @@
-"""Business setup: niche and search keywords, lead limit, the owner's own mailbox,
-the welcome email and the agent on/off switch.
+"""Business setup: industry (NAICS) and search keywords, lead limit, the
+owner's own mailbox, the welcome email and the agent on/off switch.
 
 The mailbox here is the "Other email" path: an address plus an app password. The
 owner never types a host or a port -- they come from PROVIDERS by the address's
@@ -10,12 +10,11 @@ import json
 import re
 import smtplib
 import ssl
-from functools import lru_cache
 from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import billing, gmail, outlook
+from . import billing, gmail, naics, outlook
 from .db import connect
 from .settings import encrypt_password
 
@@ -69,26 +68,17 @@ def _field(row, key):
         return None
 
 
-# --- niches and keywords ------------------------------------------------------
-
-@lru_cache(maxsize=1)
-def _load_niches():
-    data = json.loads((ROOT / 'niches.json').read_text(encoding='utf-8'))
-    result = []
-    for item in data.get('niches') or []:
-        niche_id, label = str(item.get('id') or '').strip(), str(item.get('label') or '').strip()
-        words = [clean_keyword(word) for word in item.get('keywords') or []]
-        if niche_id and label:
-            result.append({'id': niche_id, 'label': label, 'keywords': [word for word in words if word]})
-    return tuple(result)
-
-
-def niches():
-    return [dict(item, keywords=list(item['keywords'])) for item in _load_niches()]
-
+# --- industry (NAICS) and keywords ---------------------------------------------
 
 def niche(niche_id):
-    return next((item for item in niches() if item['id'] == niche_id), None) if niche_id else None
+    """The chosen industry, by its 6-digit NAICS code. `keywords` stays in the
+    returned shape for callers written against the old niches.json contract
+    (board.py, app/parser.py) but default suggestions now come from the
+    per-NAICS keyword catalog, not from here."""
+    if not niche_id:
+        return None
+    row = naics.by_code().get(niche_id)
+    return {'id': niche_id, 'label': row['title'], 'keywords': []} if row else None
 
 
 def clean_keyword(text):
@@ -152,15 +142,16 @@ def form_values(settings, business, fields):
         if parsed.scheme not in {'http', 'https'} or not parsed.hostname or '.' not in parsed.hostname or len(site) > 500:
             raise HTTPException(400, 'Enter a valid website address')
         values['company_website'] = site
-    niche_id = (fields.get('niche') or '').strip()
-    if niche_id and not niche(niche_id):
-        raise HTTPException(400, 'Choose a niche from the list')
+    # Without JavaScript the picker's hidden field cannot be edited at all;
+    # a <noscript> text field carries the code instead, same pattern as
+    # keywords_text below.
+    niche_id = (fields['niche_text'] if 'niche_text' in fields else fields.get('niche', '')).strip()
+    if niche_id and not naics.is_leaf(niche_id):
+        raise HTTPException(400, 'Choose an industry from the list')
     values['niche'] = niche_id or None
     # Without JavaScript a <noscript> textarea carries the list instead of the hidden field.
     text = fields['keywords_text'] if 'keywords_text' in fields else fields.get('keywords', '')
     words = parse_keywords(text, fields.get('add_keyword', ''))
-    if niche_id and not words:
-        words = niche(niche_id)['keywords']
     values['search_keywords'] = json.dumps(words) if words else None
     welcome = (fields.get('welcome_email') or '').replace('\r\n', '\n').strip()
     if len(welcome) > WELCOME_MAX:

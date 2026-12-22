@@ -1,13 +1,16 @@
 """Outbound parser ingest. Bearer PARSER_SHARED_KEY, no public UI, no CSRF form."""
+import secrets
 import sqlite3
 from uuid import uuid4
 
 from fastapi import APIRouter, Header, HTTPException, Request
 
-from . import business_setup
+from . import billing, business_setup, catalog
 from .db import connect, now
 
 router = APIRouter(prefix="/internal/parser", tags=["parser"])
+
+LEAD_SOURCE = "parser"
 
 
 def _key(request: Request):
@@ -21,8 +24,25 @@ def _auth(request: Request, authorization: str | None):
     token = authorization or ""
     if not token.lower().startswith("bearer "):
         raise HTTPException(401, "Missing parser key")
-    if token.split(" ", 1)[1].strip() != expected:
+    provided = token.split(" ", 1)[1].strip()
+    if not secrets.compare_digest(provided, expected):
         raise HTTPException(403, "Bad parser key")
+
+
+def _parser_leads_sent(db, business_id):
+    return db.execute(
+        "SELECT count(*) FROM people WHERE business_id=? AND lead_source=?", (business_id, LEAD_SOURCE)
+    ).fetchone()[0]
+
+
+def _remaining(db, business_id, lead_limit):
+    """How many more leads this business may still receive from the parser --
+    its configured cap minus what the parser has already sent it, never the
+    cap alone (the owner's lead_limit is a lifetime/plan total, not a per-run
+    batch size)."""
+    if not lead_limit or lead_limit <= 0:
+        return 0
+    return max(0, lead_limit - _parser_leads_sent(db, business_id))
 
 
 @router.get("/jobs")
@@ -32,10 +52,14 @@ def jobs(request: Request, authorization: str | None = Header(default=None)):
     out = []
     with connect(settings.db_path) as db:
         rows = db.execute(
-            "SELECT id, name, niche, search_keywords, lead_limit, company_website FROM businesses "
-            "WHERE lead_limit IS NOT NULL AND lead_limit > 0"
+            "SELECT * FROM businesses WHERE lead_limit IS NOT NULL AND lead_limit > 0"
         ).fetchall()
         for row in rows:
+            if not billing.can_search(row, settings=settings):
+                continue
+            remaining = _remaining(db, row["id"], row["lead_limit"])
+            if remaining <= 0:
+                continue
             words = business_setup.stored_keywords(row)
             if not words:
                 continue
@@ -62,7 +86,7 @@ def jobs(request: Request, authorization: str | None = Header(default=None)):
                 "naics": row["niche"] or "",
                 "industry_title": chosen["label"] if chosen else "",
                 "keywords": words,
-                "lead_limit": row["lead_limit"],
+                "lead_limit": remaining,
                 "exclude_emails": emails,
                 "exclude_domains": [domain] if domain else [],
             })
@@ -80,29 +104,53 @@ def ingest_leads(payload: dict, request: Request, authorization: str | None = He
     accepted, skipped = 0, 0
     stamp = now()
     with connect(settings.db_path) as db:
-        exists = db.execute("SELECT 1 FROM businesses WHERE id=?", (business_id,)).fetchone()
-        if not exists:
+        business = db.execute("SELECT * FROM businesses WHERE id=?", (business_id,)).fetchone()
+        if not business:
             raise HTTPException(400, "business not found")
+        if not billing.can_search(business, settings=settings):
+            raise HTTPException(403, "Lead search requires an active Pro subscription")
+        remaining = _remaining(db, business_id, business["lead_limit"] or 0)
+        suppressed = {r[0] for r in db.execute(
+            "SELECT lower(email) FROM suppressions WHERE business_id=?", (business_id,)).fetchall()}
         for item in leads:
+            if remaining <= 0:
+                skipped += 1
+                continue
             email = (item.get("email") or "").strip().lower()
             if not email or "@" not in email:
                 skipped += 1
                 continue
-            quote = item.get("evidence_quote") or email
+            if email in suppressed:
+                skipped += 1
+                continue
+            quote = item.get("evidence_quote") or ""
             source = item.get("source_url") or item.get("website") or ""
-            pain = item.get("pain") or quote
+            pain = item.get("pain") or ""
             try:
                 db.execute(
                     "INSERT INTO people (id,business_id,name,role,email,company,website,us_state,industry,"
-                    "pain,evidence_quote,source_url,stage,created_at,updated_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "pain,evidence_quote,source_url,stage,lead_source,created_at,updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (str(uuid4()), business_id, item.get("name") or item.get("contact_name") or "",
                      item.get("role") or item.get("contact_role") or "", email,
                      item.get("company") or "", item.get("website") or "",
                      item.get("us_state") or "", item.get("industry") or "",
-                     pain, quote, source, "cold", stamp, stamp),
+                     pain, quote, source, "cold", LEAD_SOURCE, stamp, stamp),
                 )
                 accepted += 1
+                remaining -= 1
             except sqlite3.IntegrityError:
                 skipped += 1
     return {"accepted": accepted, "skipped": skipped}
+
+
+@router.post("/catalog")
+def push_catalog(payload: dict, request: Request, authorization: str | None = Header(default=None)):
+    """The parser's periodic push of its current per-NAICS keyword catalog
+    and site-phrase hint dictionary (stage 4). Outbound only from the
+    parser's side -- this cabinet never calls back into the parser."""
+    _auth(request, authorization)
+    settings = request.app.state.settings
+    with connect(settings.db_path) as db:
+        counts = catalog.store(db, payload)
+    return counts
