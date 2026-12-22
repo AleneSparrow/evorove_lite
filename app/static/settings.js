@@ -198,16 +198,15 @@
 
 (function () {
   // "What the agent knows": the fact text is plain until clicked (a borderless
-  // textarea), Save only shows once it actually changed, and delete sits
-  // behind a small x plus an inline confirm step instead of a native confirm().
+  // textarea sized to its own content via CSS field-sizing), Save only shows
+  // once it actually changed, and delete sits behind a small x plus an
+  // inline confirm step instead of a native confirm().
   document.querySelectorAll(".fact-row").forEach(function (row) {
     var text = row.querySelector(".fact-text");
     var save = row.querySelector(".fact-save");
     if (text && save) {
       var original = text.value;
-      var resize = function () { text.style.height = "auto"; text.style.height = text.scrollHeight + "px"; };
-      text.addEventListener("input", function () { save.hidden = text.value === original; resize(); });
-      resize();
+      text.addEventListener("input", function () { save.hidden = text.value === original; });
     }
     var del = row.querySelector(".fact-delete");
     var confirmRow = row.querySelector(".fact-delete-confirm");

@@ -116,7 +116,10 @@
   function choose(code, path, title) {
     hidden.value = code;
     trigger.textContent = title;
-    if (hint) hint.textContent = parentFromPath(path);
+    if (hint) {
+      var parent = parentFromPath(path);
+      hint.textContent = (parent && parent !== title) ? parent : "";
+    }
     close();
     trigger.focus();
     picker.dispatchEvent(new CustomEvent("naics:change", {detail: {code: code, path: path, title: title}}));

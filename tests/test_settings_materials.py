@@ -24,6 +24,27 @@ def test_uploading_a_file_extracts_facts_and_lists_them(client, settings, monkey
     assert 'terms.txt' in page and 'terms.txt · 1 fact' in page
     assert 'We carry $2M general liability insurance.' in page
     assert 'Licenses &amp; insurance' in page
+    assert 'fact-source">terms.txt<' in page  # the fact's own source tag, not "Added manually"
+
+
+def test_a_fact_added_by_hand_is_tagged_separately_from_an_uploaded_one(client, settings, monkeypatch):
+    signup(client)
+    monkeypatch.setattr('app.llm.ask', lambda *a, **k: FAKE_FACTS)
+    token = client.get('/app/settings').text.split('name="csrf" value="')[1].split('"')[0]
+    client.post('/app/settings/materials/upload', data={'csrf': token},
+               files={'file': ('terms.txt', b'We carry $2M general liability insurance.', 'text/plain')})
+    bid = business(settings)['id']
+    with connect(settings.db_path) as db:
+        from uuid import uuid4
+        from app.db import now
+        db.execute('INSERT INTO company_facts(id,business_id,category,answer,created_at) VALUES (?,?,?,?,?)',
+                  (str(uuid4()), bid, 'payment', 'Card or ACH.', now()))
+    page = client.get('/app/settings').text
+    assert page.count('fact-source') == 2
+    assert 'fact-source">terms.txt<' in page
+    assert 'fact-source">Added manually<' in page
+    # Only the uploaded file's own fact counts toward its "N facts" total.
+    assert 'terms.txt · 1 fact' in page
 
 
 def test_an_unsupported_file_type_is_rejected_without_calling_the_model(client, settings, monkeypatch):

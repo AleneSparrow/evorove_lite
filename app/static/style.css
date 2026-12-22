@@ -234,12 +234,17 @@ body:has(.app-header) main{padding-top:24px}
 .leads-total{color:var(--muted);font-weight:500}
 .leads-empty{margin:24px 0}
 .leads-table table{min-width:960px;width:100%}
-.leads-table th,.leads-table td{word-break:normal;overflow-wrap:normal}
+.leads-table th,.leads-table td{word-break:normal;overflow-wrap:normal;padding-top:8px;padding-bottom:8px}
 .leads-table th:nth-child(1),.leads-table td:nth-child(1){min-width:220px;position:sticky;left:0;background:var(--bg);z-index:1}
+.leads-table th:nth-child(2),.leads-table td:nth-child(2){max-width:140px}
+.leads-table th:nth-child(4),.leads-table td:nth-child(4){min-width:170px}
 .leads-table th:nth-child(5),.leads-table td:nth-child(5){min-width:220px}
 .leads-table td:nth-child(3){max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .leads-table td:nth-child(6),.leads-table td:nth-child(8){white-space:nowrap}
 .leads-table td a{display:inline;min-height:0;color:var(--text)}
+.contact-cell{line-height:1.4}
+.contact-name{display:block;white-space:nowrap}
+.contact-role{display:block;font-size:12px;color:var(--muted)}
 .leads-heading{margin-bottom:24px}
 .leads-table td a:hover{color:var(--accent)}
 .pager{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px;margin:16px 0 36px;font-size:14px}
@@ -308,8 +313,8 @@ legend{padding:0 8px;font-weight:600}
 .chip-remove{min-height:36px;min-width:36px;padding:0 12px 0 6px;background:transparent;color:var(--muted);border:0;font-size:18px;font-weight:400}
 .chip-remove:hover{background:transparent;color:var(--accent)}
 .chips-empty{margin:0}
-.chip-input-item{flex:1;min-width:160px}
-#add-keyword{width:100%;min-width:140px;padding:0;border:0;background:transparent;color:var(--text);font:inherit;line-height:20px;min-height:20px;outline:none}
+.chip-input-item{flex:1;min-width:160px;display:flex;align-items:center}
+#add-keyword{margin:0}
 .price-rule-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
 .price-rule-row select{flex:1 1 140px;min-width:0}
 .price-rule-row input{flex:1 1 120px;min-width:0}
@@ -498,7 +503,7 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 .popover-actions{display:flex;gap:12px;margin-top:14px}
 
 /* Step 3: the Contacts tab -- a compact add row, a collapsed CSV import, a shared table */
-.contacts-page{max-width:1100px;margin:0 auto}
+.contacts-page{max-width:1300px;margin:0 auto}
 .compact-add-row{display:flex;gap:12px;align-items:center;margin:20px 0 8px}
 .compact-add-row input{flex:1;margin:0}
 .collected-row-prompt{grid-column:1/-1;margin:0 0 4px;font-weight:600;color:var(--text)}
@@ -519,8 +524,9 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 .material-status-failed{color:#ff4d1a}
 .fact-row{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
 .fact-row .fact-category{flex:0 0 200px;color:var(--muted);font-size:0.9em;padding-top:4px}
+.fact-source{display:block;font-size:11px;color:var(--muted);text-transform:none;font-weight:400;margin-top:2px}
 .fact-form{display:flex;gap:8px;align-items:flex-start;margin:0;flex:1;min-width:0}
-.fact-text{flex:1;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text);font:inherit;resize:none;overflow:hidden;white-space:pre-wrap}
+.fact-text{flex:1;min-width:0;margin:0;padding:4px 6px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text);font:inherit;resize:none;overflow:hidden;white-space:pre-wrap;field-sizing:content;min-height:0}
 .fact-text:hover{background:var(--inset)}
 .fact-text:focus{background:var(--inset);border-color:var(--line);outline:none}
 .fact-save{flex:none}
@@ -536,7 +542,7 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 }
 
 /* Step 2: full-screen per-stage CRM table and the Contacts table */
-.table-overlay{max-width:1200px;margin:0 auto}
+.table-overlay{max-width:1300px;margin:0 auto}
 .table-overlay-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
 .table-close{font-size:28px;line-height:1;color:var(--muted);min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}
 .table-close:hover{color:var(--text)}

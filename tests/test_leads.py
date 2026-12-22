@@ -119,7 +119,11 @@ def test_stage_table_columns_and_cells(client, settings):
     assert 'Commercial Cleaning Service' in page
     assert ('<a href="https://www.sparkle.example/team" target="_blank" '
            'rel="noopener noreferrer">sparkle.example</a>') in page
-    assert 'Mike Brown, Owner' in page
+    # Name on its own (nowrap) line, role on a second, muted line.
+    assert '<td class="contact-cell"><span class="contact-name">Mike Brown</span><span class="contact-role">Owner</span></td>' in page
+    assert '<td class="contact-cell"><span class="contact-name">Ana Lee</span></td>' in page
+    assert '<td class="contact-cell"><span class="contact-role">Founder</span></td>' in page
+    assert '<td class="contact-cell"></td>' in page
     # Industry falls back to the business niche label.
     assert 'Janitorial Services' in page
     assert '<a href="https://only.example" target="_blank" rel="noopener noreferrer">only.example</a>' in page

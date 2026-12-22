@@ -127,6 +127,7 @@ def capture():
                     page.set_input_files('#material-file', str(upload_file))
                     page.get_by_role('button', name='Upload', exact=True).click()
                     page.wait_for_url('**/app/settings*materials*')
+                    page.wait_for_timeout(200)
                     page.locator('#your-materials').screenshot(
                         path=str(OUTPUT / f'site-settings-materials-{label}.png'))
 

@@ -70,7 +70,19 @@ def test_choosing_an_industry_saves_the_6_digit_code_and_renders_its_leaf_label(
     assert 'value="' + JANITORIAL + '"' in page
     assert '>Janitorial Services<' in page  # leaf only, not the full parent chain
     assert business_setup.naics.path_label(JANITORIAL) not in page
-    assert business_setup.naics.parent_label(JANITORIAL) in page  # one small-font parent line
+    # Janitorial Services' own industry-group parent shares its name -- no second line to duplicate it.
+    assert business_setup.naics.parent_label(JANITORIAL) == 'Janitorial Services'
+    assert page.count('Janitorial Services') == 1
+
+
+def test_an_industry_whose_parent_differs_shows_one_small_parent_line(client, settings):
+    potato_farming = '111211'
+    signup(client)
+    assert save(client, niche=potato_farming, keywords='potatoes').status_code == 303
+    page = client.get('/app/settings').text
+    assert '>Potato Farming<' in page
+    assert business_setup.naics.parent_label(potato_farming) == 'Vegetable and Melon Farming'
+    assert 'Vegetable and Melon Farming' in page
 
 
 def test_an_industry_must_be_a_real_6_digit_leaf_code(client, settings):

@@ -175,8 +175,11 @@ def list_facts(settings, business_id):
     with connect(settings.db_path) as db:
         rows = [dict(row) for row in db.execute(
             'SELECT * FROM company_facts WHERE business_id=? ORDER BY category, created_at', (business_id,))]
-    for row in rows:
-        row['category_label'] = CATEGORY_LABELS.get(row['category'], row['category'])
+        for row in rows:
+            row['category_label'] = CATEGORY_LABELS.get(row['category'], row['category'])
+            material = db.execute('SELECT filename, url FROM materials WHERE id=?',
+                                  (row['material_id'],)).fetchone() if row['material_id'] else None
+            row['source'] = (material['filename'] or material['url']) if material else None
     return rows
 
 

@@ -189,6 +189,8 @@ def people_table(settings, business_id, *, stage=None, query='', sort='last_acti
         'website': site_domain(row['website']),
         'website_href': site_href(row['website']),
         'contact_person': contact_person(row),
+        'contact_name': (row['name'] or '').strip(),
+        'contact_role': (row['role'] or '').strip(),
         'email': people_card.shown_email(row['email']) or '',
         'phone': (row['phone'] or '').strip(),
         'stage': STAGE_LABELS.get(row['stage'], row['stage']),
