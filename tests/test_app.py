@@ -76,7 +76,6 @@ def test_board_person_timeline_and_tenant_isolation(client, settings):
         other = db.execute('SELECT id FROM businesses WHERE id!=?', (bid,)).fetchone()[0]
     other_pid = add_person(settings, other)
     assert client.get('/app/people/' + other_pid).status_code == 404
-    assert client.get('/app?person=' + other_pid).status_code == 404
 
 
 def test_owner_can_confirm_manual_payment(client, settings, monkeypatch):

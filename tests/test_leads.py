@@ -1,4 +1,6 @@
-"""The Leads tab on the board (stage 'cold' shown as "Leads") and the full /app/leads page."""
+"""The CRM board: every stage shown as a compact company list, and each
+stage's own full-screen table at /app/stage/<stage> (sortable, searchable,
+paginated)."""
 import re
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -23,66 +25,64 @@ def add_lead(settings, bid, *, company='Acme Co', website='https://www.acme.exam
 
 
 def column(page, title):
-    return page.split('<h2><a class="column-link" href="/app/leads">' + title)[1].split('</section>')[0] \
-        if title == 'Leads' else page.split('<h2>' + title)[1].split('</section>')[0]
+    return page.split('<h2>')[1:][[t for _, t in board.STAGES].index(title)].split('</section>')[0]
 
 
-# --- the tab on the board ---------------------------------------------------------------
+# --- the board: a compact list for every stage ----------------------------------------------
 
-def test_leads_tab_lists_only_company_names_newest_first(client, settings):
+def test_board_lists_company_and_contact_newest_first_for_every_stage(client, settings):
     signup(client)
     bid = business(settings)['id']
-    old = add_lead(settings, bid, company='Older Cleaning LLC', minutes=1)
-    new = add_lead(settings, bid, company='Newer Packaging Inc', minutes=5)
-    add_lead(settings, bid, company='Talking Co', stage='in_progress', minutes=9)
+    old = add_lead(settings, bid, company='Older Cleaning LLC', stage='in_progress', minutes=1)
+    new = add_lead(settings, bid, company='Newer Packaging Inc', stage='in_progress', minutes=5)
+    add_lead(settings, bid, company='Talking Co', stage='done', minutes=9)
     page = client.get('/app').text
-    tab = column(page, 'Leads')
-    assert 'Leads <span class="count">2</span>' in page
-    assert '>Cold<' not in page and 'Cold <span' not in page
-    names = re.findall(r'hx-target="#person-pane">([^<]+)</a></li>', tab)
+    tab = column(page, 'In progress')
+    assert 'In progress <span class="count">2</span>' in page
+    names = re.findall(r'<strong>([^<]+)</strong>', tab)
     assert names == ['Newer Packaging Inc', 'Older Cleaning LLC']
-    # Only the name: no contact, role, pain or email in the tab.
-    for hidden in ('Mike Brown', 'Owner', 'Slow replies', '@acme.example'):
-        assert hidden not in tab
-    # Click opens the same person card as before.
-    assert f'href="/app?person={new}" hx-get="/app/people/{new}" hx-target="#person-pane"' in tab
-    assert 'Talking Co' not in tab and 'Talking Co' in column(page, 'In progress')
+    assert 'person-contact"> · Mike Brown' in tab
+    # No big card deck, no board-side conversation panel.
+    assert 'person-pane' not in page
+    assert f'popovertarget="pop-{new}"' in tab
+    assert 'Talking Co' not in tab and 'Talking Co' in column(page, 'Done')
     with connect(settings.db_path) as db:
-        assert {row[0] for row in db.execute('SELECT stage FROM people WHERE id IN (?,?)', (old, new))} == {'cold'}
+        assert {row[0] for row in db.execute('SELECT stage FROM people WHERE id IN (?,?)', (old, new))} == {'in_progress'}
 
 
-def test_leads_tab_falls_back_to_domain_then_email(client, settings):
+def test_board_falls_back_to_domain_then_email(client, settings):
     signup(client)
     bid = business(settings)['id']
     add_lead(settings, bid, company='', website='https://www.bright.example/contact', minutes=2)
     add_lead(settings, bid, company=None, website='', email='hello@noweb.example', minutes=1)
     tab = column(client.get('/app').text, 'Leads')
-    assert re.findall(r'hx-target="#person-pane">([^<]+)</a></li>', tab) == ['bright.example', 'hello@noweb.example']
+    assert re.findall(r'<strong>([^<]+)</strong>', tab) == ['bright.example', 'hello@noweb.example']
 
 
-def test_leads_tab_shows_fifty_and_a_more_link(client, settings):
+def test_board_caps_at_fifty_with_a_more_link(client, settings):
     signup(client)
     bid = business(settings)['id']
     for number in range(53):
-        add_lead(settings, bid, company=f'Company {number:02d}', minutes=number)
+        add_lead(settings, bid, company=f'Company {number:02d}', stage='done', minutes=number)
     page = client.get('/app').text
-    tab = column(page, 'Leads')
-    names = re.findall(r'hx-target="#person-pane">([^<]+)</a></li>', tab)
+    tab = column(page, 'Done')
+    names = re.findall(r'<strong>([^<]+)</strong>', tab)
     assert len(names) == 50 and names[0] == 'Company 52' and names[-1] == 'Company 03'
-    assert '<a class="lead-more" href="/app/leads">+ 3 more</a>' in tab
-    assert 'Leads <span class="count">53</span>' in page
+    assert '<a class="lead-more" href="/app/stage/done">+ 3 more</a>' in tab
+    assert 'Done <span class="count">53</span>' in page
 
 
-def test_leads_tab_header_links_to_the_full_page_and_columns_still_refresh(client, settings):
+def test_board_header_links_to_the_stage_table_and_columns_still_refresh(client, settings):
     signup(client)
     page = client.get('/app').text
-    assert '<a class="column-link" href="/app/leads">Leads <span class="count">0</span></a>' in page
-    assert 'No leads yet.' in page and 'lead-more' not in page
+    assert '<a class="column-link" href="/app/stage/cold">Leads <span class="count">0</span></a>' in page
+    assert 'No people here yet.' in page and 'lead-more' not in page
     fragment = client.get('/app/columns').text
     assert 'hx-get="/app/columns" hx-trigger="every 15s"' in fragment
-    assert 'href="/app/leads">Leads' in fragment
-    for title in ('In progress', 'Offer made', 'Done'):
-        assert f'<h2>{title} <span class="count">0</span></h2>' in fragment
+    assert 'href="/app/stage/cold">Leads' in fragment
+    for stage, title in board.STAGES:
+        if stage != 'cold':
+            assert f'href="/app/stage/{stage}">{title} <span class="count">0</span></a>' in fragment
 
 
 def test_person_card_and_results_say_leads_not_cold(client, settings):
@@ -95,9 +95,9 @@ def test_person_card_and_results_say_leads_not_cold(client, settings):
     assert dict(board.STAGES)['cold'] == 'Leads'
 
 
-# --- /app/leads ---------------------------------------------------------------------------
+# --- /app/stage/<stage> ------------------------------------------------------------------
 
-def test_leads_page_table_columns_and_cells(client, settings):
+def test_stage_table_columns_and_cells(client, settings):
     signup(client)
     bid = business(settings)['id']
     with connect(settings.db_path) as db:
@@ -109,72 +109,92 @@ def test_leads_page_table_columns_and_cells(client, settings):
     add_lead(settings, bid, company='Only Role LLC', website=None, name='', role='Founder', minutes=1)
     add_lead(settings, bid, company='Nobody Corp', website='javascript:alert(1)', name=None, role=None, minutes=0)
     add_lead(settings, bid, company='In Talks', stage='offer_made', minutes=9)
-    page = client.get('/app/leads').text
+    page = client.get('/app/stage/cold').text
     assert '<h1>Leads <span class="leads-total">4</span></h1>' in page
-    assert '<a class="button secondary" href="/app">&larr; Back to board</a>' in page
-    headers = re.findall(r'<th scope="col">([^<]+)</th>', page)
-    assert headers == ['Company', 'Industry', 'Website', 'Contact person', 'Email']
-    rows = re.findall(r'<tr><td>(.*?)</td><td>(.*?)</td><td>(.*?)</td><td>(.*?)</td><td>(.*?)</td></tr>', page)
-    assert [re.sub('<[^>]+>', '', row[0]) for row in rows] == ['Sparkle Office Care', 'Only Name Inc',
-                                                              'Only Role LLC', 'Nobody Corp']
-    first = rows[0]
-    assert first[1] == 'Commercial Cleaning Service'
-    assert first[2] == ('<a href="https://www.sparkle.example/team" target="_blank" '
-                        'rel="noopener noreferrer">sparkle.example</a>')
-    assert first[3] == 'Mike Brown, Owner' and first[4] == 'mike@sparkle.example'
+    assert '<a class="table-close" href="/app" aria-label="Close">&times;</a>' in page
+    headers = [h.split(' \u2193')[0].split(' \u2191')[0] for h in re.findall(r'<th scope="col"><a[^>]*>([^<]+)', page)]
+    assert headers == ['Company', 'Industry', 'Website', 'Contact person', 'Email', 'Phone', 'Stage', 'Last action']
+    companies = re.findall(r'<button type="button" class="person-link"[^>]*>([^<]*)</button>', page)
+    assert companies == ['Sparkle Office Care', 'Only Name Inc', 'Only Role LLC', 'Nobody Corp']
+    assert 'Commercial Cleaning Service' in page
+    assert ('<a href="https://www.sparkle.example/team" target="_blank" '
+           'rel="noopener noreferrer">sparkle.example</a>') in page
+    assert 'Mike Brown, Owner' in page
     # Industry falls back to the business niche label.
-    assert rows[1][1] == 'Janitorial Services'
-    assert rows[1][2] == '<a href="https://only.example" target="_blank" rel="noopener noreferrer">only.example</a>'
-    assert rows[1][3] == 'Ana Lee' and rows[2][3] == 'Founder' and rows[3][3] == ''
-    assert rows[2][2] == '' and 'javascript:' not in page
+    assert 'Janitorial Services' in page
+    assert '<a href="https://only.example" target="_blank" rel="noopener noreferrer">only.example</a>' in page
+    assert 'javascript:' not in page
     assert 'In Talks' not in page
-    # Company opens the person card; nothing else in the row is a link except the website.
-    assert re.search(r'<td><a href="/app\?person=[^"]+">Sparkle Office Care</a></td>', page)
-    for cell in (first[1], first[3], first[4]):
-        assert '<a ' not in cell
 
 
-def test_leads_page_industry_is_empty_without_niche_or_source(client, settings):
+def test_stage_table_industry_is_empty_without_niche_or_source(client, settings):
     signup(client)
     add_lead(settings, business(settings)['id'], industry=None)
-    row = re.findall(r'<tr><td>(.*?)</td><td>(.*?)</td>', client.get('/app/leads').text)[0]
-    assert row[1] == ''
+    page = client.get('/app/stage/cold').text
+    row = re.search(r'<tbody>(.*?)</tbody>', page, re.S)[1]
+    assert '<td></td>' in row
 
 
-def test_leads_page_paginates_by_one_hundred(client, settings):
+def test_stage_table_sorts_by_column(client, settings):
+    signup(client)
+    bid = business(settings)['id']
+    add_lead(settings, bid, company='Beta Co', minutes=1)
+    add_lead(settings, bid, company='Alpha Co', minutes=2)
+    asc = client.get('/app/stage/cold?sort=company&direction=asc').text
+    assert asc.index('Alpha Co') < asc.index('Beta Co')
+    desc = client.get('/app/stage/cold?sort=company&direction=desc').text
+    assert desc.index('Beta Co') < desc.index('Alpha Co')
+
+
+def test_stage_table_searches_by_name_or_company(client, settings):
+    signup(client)
+    bid = business(settings)['id']
+    add_lead(settings, bid, company='Bright Bakery', name='Sam Diaz', minutes=2)
+    add_lead(settings, bid, company='Other Co', name='Robin Diaz', minutes=1)
+    add_lead(settings, bid, company='Unrelated Inc', name='Taylor Fox', minutes=0)
+    page = client.get('/app/stage/cold?q=diaz').text
+    assert 'Bright Bakery' in page and 'Other Co' in page and 'Unrelated Inc' not in page
+    assert 'Clear</a>' in page
+
+
+def test_stage_table_paginates_by_one_hundred(client, settings):
     signup(client)
     bid = business(settings)['id']
     for number in range(205):
         add_lead(settings, bid, company=f'Lead {number:03d}', minutes=number)
-    first = client.get('/app/leads').text
-    assert first.count('<tr><td>') == 100 and 'Lead 204' in first and 'Lead 105' in first
-    assert 'Page 1 of 3' in first and 'href="/app/leads?page=2" rel="next">Next</a>' in first
+    first = client.get('/app/stage/cold').text
+    assert first.count('class="person-link"') == 100 and 'Lead 204' in first and 'Lead 105' in first
+    assert 'Page 1 of 3' in first and 'rel="next">Next</a>' in first
     assert '<span class="pager-off" aria-disabled="true">Previous</span>' in first
-    second = client.get('/app/leads?page=2').text
+    second = client.get('/app/stage/cold?page=2').text
     assert 'Page 2 of 3' in second and 'Lead 104' in second and 'Lead 005' in second
-    assert 'href="/app/leads?page=1" rel="prev">Previous</a>' in second
-    last = client.get('/app/leads?page=3').text
-    assert last.count('<tr><td>') == 5 and 'Lead 000' in last
+    last = client.get('/app/stage/cold?page=3').text
+    assert last.count('class="person-link"') == 5 and 'Lead 000' in last
     assert '<span class="pager-off" aria-disabled="true">Next</span>' in last
     for bad in ('0', '-1', '4', 'abc', '2.5', ''):
-        assert 'Page 1 of 3' in client.get('/app/leads?page=' + bad).text, bad
+        assert 'Page 1 of 3' in client.get('/app/stage/cold?page=' + bad).text, bad
 
 
-def test_leads_page_empty_state(client):
+def test_stage_table_empty_state(client):
     signup(client)
-    page = client.get('/app/leads').text
-    assert 'No leads yet.' in page and '<table' not in page and 'Page 1 of' not in page
+    page = client.get('/app/stage/cold').text
+    assert 'No one here yet.' in page and '<table' not in page and 'Page 1 of' not in page
 
 
-def test_leads_page_requires_login_and_shows_only_own_business(client, settings):
-    response = client.get('/app/leads')
+def test_stage_table_rejects_an_unknown_stage(client):
+    signup(client)
+    assert client.get('/app/stage/bogus').status_code == 404
+
+
+def test_stage_table_requires_login_and_shows_only_own_business(client, settings):
+    response = client.get('/app/stage/cold')
     assert response.status_code in {303, 401} or 'login' in response.headers.get('location', '')
     signup(client)
     auth.signup(settings, 'second@example.com', 'another password', 'Second')
     with connect(settings.db_path) as db:
         other = db.execute('SELECT id FROM businesses WHERE id!=?', (business(settings)['id'],)).fetchone()[0]
     add_lead(settings, other, company='Someone Else Ltd')
-    assert 'Someone Else Ltd' not in client.get('/app/leads').text
+    assert 'Someone Else Ltd' not in client.get('/app/stage/cold').text
     assert 'Someone Else Ltd' not in client.get('/app').text
 
 

@@ -40,7 +40,7 @@ def test_board_has_no_leftover_conversation_panel(client, settings):
     assert 'THE CONVERSATION' not in page
     assert 'Every move is visible' not in page
     assert 'Select a person to read the evidence' not in page
-    assert '<aside id="person-pane" aria-label="Person details" aria-live="polite"></aside>' in page
+    assert 'person-pane' not in page
 
 
 def test_board_popover_shows_company_contact_email_status_and_a_conversation_link(client, settings):
@@ -53,7 +53,7 @@ def test_board_popover_shows_company_contact_email_status_and_a_conversation_lin
     assert 'popovertarget="pop-p1"' in page
     assert 'id="pop-p1" popover' in page
     assert 'Acme Dental' in page and 'Alice' in page and 'alice@example.com' in page
-    assert '>In progress</span>' in page
+    assert '<p class="eyebrow">In progress</p>' in page
     assert 'href="/app/conversations/p1">Go to conversation</a>' in page
 
 

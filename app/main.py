@@ -304,7 +304,6 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
-        selected = request.query_params.get('person')
         business = board.business(s, bid)
         trial = billing.trial_view(business, s)
         return render(request, 'board.html', business=business, columns=board.columns(s, bid),
@@ -313,7 +312,6 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
                       trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
                       ai_ready=keys.available(s, bid), search_ready=bool(board.search_text(business)),
-                      person=board.person(s, bid, selected) if selected else None,
                       unread_count=messages_view.unread_count(s, bid))
 
     @app.get('/app/people/{person_id}')
@@ -390,11 +388,17 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         return render(request, 'columns.html', columns=board.columns(s, user['business_id']))
 
-    @app.get('/app/leads')
-    def leads_page(request: Request):
+    @app.get('/app/stage/{stage}')
+    def stage_table_page(request: Request, stage: str):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'leads.html', **board.leads_page(s, user['business_id'], request.query_params.get('page', 1)))
+        if stage not in board.STAGE_KEYS:
+            raise HTTPException(404, 'No such stage')
+        params = request.query_params
+        return render(request, 'stage_table.html', **board.people_table(
+            s, user['business_id'], stage=stage, query=params.get('q', ''),
+            sort=params.get('sort', 'last_action'), direction=params.get('direction', 'desc'),
+            page=params.get('page', 1)))
 
     @app.get('/app/search-status')
     def search_status(request: Request):

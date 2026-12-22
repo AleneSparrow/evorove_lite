@@ -256,12 +256,6 @@ def test_person_card_shows_meeting_booked_from_starts_at(client, settings):
             ('meet-card', bid, pid, 'booked', now(), starts, at(2026, 11, 25, 15, 30), 'America/New_York'))
     page = client.get('/app/people/' + pid).text
     assert 'Meeting booked' in page and 'Nov 25, 10:00 AM EST' in page
-    # The Leads tab lists company names only; a board card shows the meeting once the
-    # person is in conversation (a booking always follows a reply, so never in Leads).
-    with connect(settings.db_path) as db:
-        db.execute("UPDATE people SET stage='in_progress' WHERE id=?", (pid,))
-    board = client.get('/app').text
-    assert 'Meeting booked' in board and 'Nov 25, 10:00 AM EST' in board
 
 
 def test_cancelled_or_dateless_meeting_is_hidden_on_the_card(client, settings):

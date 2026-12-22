@@ -13,8 +13,16 @@ from .db import connect, now
 # Stage 'cold' is shown to the owner as "Leads"; the stored value stays 'cold'.
 STAGES = (('cold', 'Leads'), ('in_progress', 'In progress'), ('offer_made', 'Offer made'), ('done', 'Done'))
 STAGE_LABELS = dict(STAGES)
-LEADS_ON_BOARD = 50
-LEADS_PER_PAGE = 100
+STAGE_KEYS = {stage for stage, _ in STAGES}
+BOARD_PAGE_SIZE = 50
+TABLE_PAGE_SIZE = 100
+# Every column a CRM stage table or the Contacts table can sort by, mapped to
+# a real, whitelisted SQL expression -- never built from the request directly.
+SORT_COLUMNS = {
+    'company': 'lower(company)', 'industry': 'lower(industry)', 'website': 'lower(website)',
+    'contact_person': 'lower(name)', 'email': 'lower(email)', 'phone': 'lower(phone)',
+    'stage': 'stage', 'last_action': 'updated_at',
+}
 
 
 def business(settings, business_id):
@@ -26,31 +34,47 @@ def business(settings, business_id):
     return {key: value for key, value in dict(row).items() if not key.endswith('_enc')}
 
 
+def source_label(row):
+    """What the card popover shows for where a contact came from."""
+    row = dict(row)
+    if (row.get('lead_source') or '') == 'parser':
+        return 'Parser'
+    src = (row.get('source_url') or '').strip()
+    if src == 'owner':
+        return 'Added manually'
+    if src == 'website-chat':
+        return 'Website chat'
+    return 'Found by search' if src else ''
+
+
+def _card(row):
+    row = dict(row)
+    return {
+        'id': row['id'], 'label': lead_label(row), 'contact': contact_person(row),
+        'industry': (row.get('industry') or '').strip(),
+        'website': site_domain(row.get('website')), 'website_href': site_href(row.get('website')),
+        'email': people_card.shown_email(row.get('email')) or '', 'phone': (row.get('phone') or '').strip(),
+        'source': source_label(row),
+    }
+
+
 def columns(settings, business_id):
+    """Every stage, as a compact list for the board: a company name a row,
+    newest-first, capped at BOARD_PAGE_SIZE with a link to the stage's own
+    full-screen table for the rest -- no big card decks, no board-side
+    conversation panel."""
     with connect(settings.db_path) as db:
-        tz_name = _business_timezone(db, business_id)
-        rows = db.execute("SELECT * FROM people WHERE business_id=? AND stage!='cold' ORDER BY updated_at DESC, id",
-                          (business_id,)).fetchall()
-        booked = {}
-        for item in db.execute(
-                "SELECT * FROM meetings WHERE business_id=? AND status='booked' AND starts_at IS NOT NULL "
-                'ORDER BY starts_at DESC, created_at DESC, id DESC', (business_id,)):
-            booked.setdefault(item['person_id'], _public_meeting(item, tz_name))
-        lead_count = db.execute("SELECT count(*) FROM people WHERE business_id=? AND stage='cold'",
-                                (business_id,)).fetchone()[0]
-        leads = db.execute("SELECT id,company,website,email FROM people WHERE business_id=? AND stage='cold' "
-                           'ORDER BY created_at DESC, id DESC LIMIT ?', (business_id, LEADS_ON_BOARD)).fetchall()
+        counts = {stage: db.execute('SELECT count(*) FROM people WHERE business_id=? AND stage=?',
+                                    (business_id, stage)).fetchone()[0] for stage, _ in STAGES}
+        rows_by_stage = {stage: db.execute(
+            'SELECT * FROM people WHERE business_id=? AND stage=? ORDER BY updated_at DESC, id DESC LIMIT ?',
+            (business_id, stage, BOARD_PAGE_SIZE)).fetchall() for stage, _ in STAGES}
     result = []
     for stage, title in STAGES:
-        if stage == 'cold':
-            # The Leads tab is a plain list of company names, newest first; the rest opens on /app/leads.
-            result.append({'stage': stage, 'title': title, 'count': lead_count,
-                           'more': max(0, lead_count - LEADS_ON_BOARD),
-                           'people': [{'id': row['id'], 'label': lead_label(row)} for row in leads]})
-            continue
-        people = [{**dict(row), 'email': people_card.shown_email(row['email']), 'meeting': booked.get(row['id'])}
-                  for row in rows if row['stage'] == stage]
-        result.append({'stage': stage, 'title': title, 'count': len(people), 'more': 0, 'people': people})
+        count = counts[stage]
+        result.append({'stage': stage, 'title': title, 'count': count,
+                       'more': max(0, count - BOARD_PAGE_SIZE),
+                       'people': [_card(row) for row in rows_by_stage[stage]]})
     return result
 
 
@@ -84,26 +108,61 @@ def contact_person(row):
     return ', '.join(part for part in ((row['name'] or '').strip(), (row['role'] or '').strip()) if part)
 
 
-def leads_page(settings, business_id, page=1):
-    """The full Leads tab: stage 'cold' only, newest first, LEADS_PER_PAGE rows a page."""
+def human_date(value, settings, moment=None):
+    """"12:02" today, "Dec 22, 12:02" this year, "Dec 22, 2025" earlier --
+    always in the owner's own timezone (TIMEZONE_OWNER), never a raw ISO stamp."""
+    from . import guards
+    try:
+        stamp = datetime.fromisoformat((value or '').replace('Z', '+00:00'))
+    except (TypeError, ValueError):
+        return ''
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    zone = ZoneInfo(settings.get('TIMEZONE_OWNER', guards.DEFAULT_OWNER_ZONE))
+    local = stamp.astimezone(zone)
+    today = (moment or datetime.now(timezone.utc)).astimezone(zone)
+    if local.date() == today.date():
+        return local.strftime('%H:%M')
+    if local.year == today.year:
+        return f'{local.strftime("%b")} {local.day}, {local.strftime("%H:%M")}'
+    return f'{local.strftime("%b")} {local.day}, {local.year}'
+
+
+def people_table(settings, business_id, *, stage=None, query='', sort='last_action', direction='desc',
+                 page=1, moment=None):
+    """A sortable, searchable, paginated table of people: one stage's own
+    full-screen CRM table when `stage` is given, or every stage at once for
+    the Contacts tab when it is None."""
     from . import business_setup
+    sort = sort if sort in SORT_COLUMNS else 'last_action'
+    direction = 'ASC' if direction == 'asc' else 'DESC'
+    order_sql = SORT_COLUMNS[sort]
+    needle = (query or '').strip()
+    where, args = ['business_id=?'], [business_id]
+    if stage:
+        where.append('stage=?')
+        args.append(stage)
+    if needle:
+        where.append('(lower(company) LIKE ? OR lower(name) LIKE ?)')
+        like = '%' + needle.lower() + '%'
+        args += [like, like]
+    where_sql = ' AND '.join(where)
     with connect(settings.db_path) as db:
-        total = db.execute("SELECT count(*) FROM people WHERE business_id=? AND stage='cold'",
-                           (business_id,)).fetchone()[0]
-        pages = max(1, -(-total // LEADS_PER_PAGE))
+        total = db.execute(f'SELECT count(*) FROM people WHERE {where_sql}', args).fetchone()[0]
+        pages = max(1, -(-total // TABLE_PAGE_SIZE))
         try:
             page = int(page)
         except (TypeError, ValueError):
             page = 1
         if not 1 <= page <= pages:
             page = 1
-        rows = db.execute("SELECT * FROM people WHERE business_id=? AND stage='cold' "
-                          'ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?',
-                          (business_id, LEADS_PER_PAGE, (page - 1) * LEADS_PER_PAGE)).fetchall()
+        rows = db.execute(
+            f'SELECT * FROM people WHERE {where_sql} ORDER BY {order_sql} {direction}, id DESC LIMIT ? OFFSET ?',
+            [*args, TABLE_PAGE_SIZE, (page - 1) * TABLE_PAGE_SIZE]).fetchall()
         niche_row = db.execute('SELECT niche FROM businesses WHERE id=?', (business_id,)).fetchone()
     chosen = business_setup.niche(niche_row['niche'] if niche_row else None)
     fallback_industry = chosen['label'] if chosen else ''
-    leads = [{
+    people = [{
         'id': row['id'],
         'company': lead_label(row),
         'industry': (row['industry'] or '').strip() or fallback_industry,
@@ -111,9 +170,14 @@ def leads_page(settings, business_id, page=1):
         'website_href': site_href(row['website']),
         'contact_person': contact_person(row),
         'email': people_card.shown_email(row['email']) or '',
+        'phone': (row['phone'] or '').strip(),
+        'stage': STAGE_LABELS.get(row['stage'], row['stage']),
+        'last_action': human_date(row['updated_at'], settings, moment),
     } for row in rows]
-    return {'leads': leads, 'total': total, 'page': page, 'pages': pages,
-            'previous': page - 1 if page > 1 else None, 'next': page + 1 if page < pages else None}
+    return {'people': people, 'total': total, 'page': page, 'pages': pages,
+            'previous': page - 1 if page > 1 else None, 'next': page + 1 if page < pages else None,
+            'sort': sort, 'direction': direction.lower(), 'query': needle, 'stage': stage,
+            'stage_title': STAGE_LABELS.get(stage, '')}
 
 
 def _business_timezone(db, business_id):
