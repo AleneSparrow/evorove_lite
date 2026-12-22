@@ -64,7 +64,8 @@ def test_subscribe_links_open_paypal_in_a_new_tab(page, live_app):
     assert starter.get_attribute('href').startswith('https://www.paypal.com/')
 
 
-def test_starter_import_csv_and_add_one_in_chromium(page, live_app):
+def test_starter_import_csv_and_add_one_in_chromium(page, live_app, monkeypatch):
+    import app.collect as collect
     base, settings = live_app
     register(page, base)
     with connect(settings.db_path) as db:
@@ -73,17 +74,22 @@ def test_starter_import_csv_and_add_one_in_chromium(page, live_app):
     expect(page.get_by_text('Lead search is in Pro', exact=False)).to_be_visible()
     expect(page.get_by_role('button', name='Find people', exact=True)).to_have_count(0)
     page.get_by_role('link', name='Add contacts', exact=True).click()
+    page.locator('details.csv-import summary').click()
     page.get_by_label('CSV file', exact=True).set_input_files({
         'name':'contacts.csv', 'mimeType':'text/csv',
         'buffer':b'email,name,note\nfirst@example.com,First,Their follow up is slow\n'})
-    page.get_by_role('button', name='Import CSV', exact=True).click()
+    page.locator('details.csv-import button', has_text='Import CSV').click()
     expect(page.get_by_role('status')).to_contain_text('Added: 1')
-    page.get_by_label('Email', exact=True).fill('second@example.com')
-    page.get_by_label('Note — reason for the first email', exact=True).fill('They need a faster sales process')
-    page.get_by_role('button', name='Add contact', exact=True).click()
+    monkeypatch.setattr(collect, 'collect', lambda site: {
+        'company': 'Second Co', 'industry': '', 'website': site, 'name': 'Second Contact',
+        'role': '', 'email': 'second@example.com', 'source_url': site})
+    page.fill('input[name="query"]', 'https://second.example')
+    page.get_by_role('button', name='Collect data', exact=True).click()
+    expect(page.get_by_text('Add to contacts?')).to_be_visible()
+    page.get_by_role('button', name='Add', exact=True).click()
     expect(page.get_by_role('status')).to_contain_text('Added: 1')
     with connect(settings.db_path) as db:
-        assert db.execute("SELECT count(*) FROM people WHERE stage='cold' AND source_url='owner'").fetchone()[0] == 2
+        assert db.execute("SELECT count(*) FROM people WHERE stage='cold'").fetchone()[0] == 2
 
 
 def test_landing_desktop_and_mobile_screenshots(page, live_app):
@@ -122,7 +128,6 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
             phone = page.evaluate('''() => {
               const columns = [...document.querySelectorAll('.column')];
               const board = document.querySelector('.board');
-              const pane = document.querySelector('#person-pane');
               const nav = document.querySelector('.app-header nav');
               const links = [...nav.querySelectorAll('a')];
               const brand = document.querySelector('.app-header .brand').getBoundingClientRect();
@@ -134,7 +139,6 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
                 tops: columns.map((column) => column.getBoundingClientRect().top),
                 overflowX: getComputedStyle(board).overflowX,
                 snap: getComputedStyle(board).scrollSnapType,
-                paneDisplay: getComputedStyle(pane).display,
                 scrollWidth: document.documentElement.scrollWidth,
                 innerWidth: window.innerWidth,
                 flexWrap: getComputedStyle(nav).flexWrap,
@@ -149,7 +153,6 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
             assert max(phone['tops']) - min(phone['tops']) < 2
             assert phone['overflowX'] == 'auto'
             assert 'x' in phone['snap']
-            assert phone['paneDisplay'] == 'none'  # no person selected: the old filler panel is gone
             assert phone['scrollWidth'] == phone['innerWidth']
             assert phone['flexWrap'] == 'nowrap'
             assert max(phone['linkTops']) - min(phone['linkTops']) < 2

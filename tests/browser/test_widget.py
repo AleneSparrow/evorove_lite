@@ -120,6 +120,7 @@ def test_task_24_screenshots(page, live_app, monkeypatch):
     page.screenshot(path=str(output / 'chat-page-desktop.png'), full_page=True)
 
     page.goto(base + '/app')
-    expect(page.get_by_text('Website chat')).to_be_visible()
+    page.locator('.person-link', has_text='Website visitor').click()
+    expect(page.locator('.person-popover:popover-open').get_by_text('Website chat')).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'board-website-chat-desktop.png'), full_page=True)

@@ -525,7 +525,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         return render(request, 'app_base.html', report=None, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, open_panel=request.query_params.get('add') == '1',
+                      columns=contacts.COLUMNS,
                       **_contacts_table(request, s, user['business_id']))
 
     @app.post('/app/base/manual')
@@ -538,7 +538,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         report = {'added': 1 if added else 0, 'skipped': 0 if added else 1,
                   'issues': [] if added else [{'row': 1, 'reason': reason}]}
         return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, open_panel=True, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
 
     @app.post('/app/base/csv')
     async def base_add_csv(request: Request):
@@ -549,7 +549,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         rows = contacts.csv_rows(fields['csv']) if 'csv' in fields else [fields]
         report = await run_in_threadpool(contacts.add, s, user['business_id'], rows)
         return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, open_panel=True, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
 
     @app.post('/app/base/collect')
     async def base_collect(request: Request):
@@ -571,7 +571,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                     preview_error = 'This site asks automated visitors not to access it (robots.txt).'
                     preview = None
         return render(request, 'app_base.html', report=None, preview=preview, preview_error=preview_error,
-                      columns=contacts.COLUMNS, open_panel=True, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
 
     @app.post('/app/base/collect/confirm')
     async def base_collect_confirm(request: Request):
@@ -583,7 +583,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         report = {'added': 1 if added else 0, 'skipped': 0 if added else 1,
                   'issues': [] if added else [{'row': 1, 'reason': reason}]}
         return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, open_panel=True, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
 
     @app.get('/app/billing')
     def billing_page(request: Request):
