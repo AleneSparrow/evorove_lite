@@ -105,6 +105,22 @@
 {% else %}<button type="button" class="secondary help-write" disabled aria-describedby="help-write-hint">Help me write</button><p class="field-hint" id="help-write-hint">Add your Anthropic API key in Settings</p>{% endif %}
 </fieldset>
 
+<fieldset class="setup-section" id="pricing-and-area"><legend>Pricing &amp; service area</legend>
+<label for="price-unit">Pricing rule</label>
+<div class="price-rule-row">
+<select id="price-unit" name="price_rule_unit" form="business-form" aria-describedby="price-rule-hint">
+<option value=""{% if not price_rule %} selected{% endif %}>Not set</option>
+{% for value, label in price_units.items() %}<option value="{{ value }}"{% if price_rule and price_rule.unit == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+</select>
+<input type="number" step="0.01" min="0" id="price-amount" name="price_rule_amount" form="business-form" placeholder="Price" aria-label="Price per unit" value="{{ price_rule.price_per_unit if price_rule else '' }}">
+<input type="number" step="0.01" min="0" id="price-minimum" name="price_rule_minimum" form="business-form" placeholder="Minimum (optional)" aria-label="Minimum price, optional" value="{{ price_rule.minimum if price_rule and price_rule.minimum is defined else '' }}">
+</div>
+<p class="field-hint" id="price-rule-hint">Set this and the agent computes an exact quote itself from numbers the client gives (e.g. "3 offices, 5,000 sq ft each"). Leave it blank and a price question goes to you instead.</p>
+<label for="service-area">Service area</label>
+<textarea id="service-area" name="service_area" form="business-form" rows="2" maxlength="{{ 500 }}" aria-describedby="service-area-hint">{{ business.service_area or '' }}</textarea>
+<p class="field-hint" id="service-area-hint">Cities, states or a radius you actually cover, in your own words (e.g. "Austin metro, including Round Rock"). The agent answers with this when asked whether you serve an area.</p>
+</fieldset>
+
 <fieldset class="setup-section" id="company-contacts"><legend>Company contacts</legend>
 <label>Phone<input type="tel" name="company_phone" form="business-form" maxlength="40" autocomplete="tel" value="{{ business.company_phone or '' }}"></label>
 <label>Email<input type="email" name="company_email" form="business-form" maxlength="254" autocomplete="email" value="{{ business.company_email or '' }}"></label>

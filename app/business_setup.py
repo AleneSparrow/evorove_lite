@@ -24,6 +24,8 @@ MAX_KEYWORDS = 50
 KEYWORD_MIN, KEYWORD_MAX = 2, 60
 WELCOME_MAX = 3000
 POSTAL_MIN, POSTAL_MAX = 10, 1000
+PRICE_UNITS = {'sq_ft': 'per sq ft', 'hour': 'per hour', 'item': 'per item', 'visit': 'per visit'}
+PRICE_MAX, SERVICE_AREA_MAX = 1_000_000, 500
 # Leads one business may ask search to find and process. Starter has no lead search.
 LEAD_LIMITS = {'starter': 0, 'pro': 1000}
 CHECK_TIMEOUT = 15
@@ -177,7 +179,65 @@ def form_values(settings, business, fields):
             values['lead_limit'] = number
         else:
             values['lead_limit'] = None
+    values['price_rule'] = parse_price_rule(fields)
+    service_area = (fields.get('service_area') or '').strip()
+    if len(service_area) > SERVICE_AREA_MAX:
+        raise HTTPException(400, f'Service area must be {SERVICE_AREA_MAX} characters or less')
+    values['service_area'] = service_area or None
     return values
+
+
+def _decimal_field(fields, key, label):
+    raw = (fields.get(key) or '').strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        raise HTTPException(400, f'{label} must be a number') from None
+    if not 0 <= value <= PRICE_MAX:
+        raise HTTPException(400, f'{label} must be between 0 and {PRICE_MAX:,}')
+    return value
+
+
+def parse_price_rule(fields):
+    """None clears the rule -- the agent then hands any price question to a
+    person instead of guessing, exactly as it does today with nothing set."""
+    unit = (fields.get('price_rule_unit') or '').strip()
+    amount = _decimal_field(fields, 'price_rule_amount', 'Price')
+    minimum = _decimal_field(fields, 'price_rule_minimum', 'Minimum price')
+    if not unit and amount is None:
+        return None
+    if unit and unit not in PRICE_UNITS:
+        raise HTTPException(400, 'Choose a pricing unit from the list')
+    if amount is None:
+        raise HTTPException(400, 'Enter a price for your pricing rule')
+    if not unit:
+        raise HTTPException(400, 'Choose a pricing unit for your price')
+    rule = {'unit': unit, 'price_per_unit': amount}
+    if minimum is not None:
+        rule['minimum'] = minimum
+    return json.dumps(rule)
+
+
+def price_rule_view(business):
+    """The owner's configured pricing rule, parsed for the settings form. None
+    when it is unset or was left over the DB in a shape this form no longer
+    writes (a hand-edited row, for instance) -- shown as blank either way."""
+    raw = _field(business, 'price_rule')
+    if not raw:
+        return None
+    try:
+        rule = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(rule, dict) or rule.get('unit') not in PRICE_UNITS:
+        return None
+    try:
+        rule['price_per_unit'] = float(rule['price_per_unit'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return rule
 
 
 # --- agent on/off ----------------------------------------------------------------

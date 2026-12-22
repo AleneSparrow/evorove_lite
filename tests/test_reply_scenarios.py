@@ -11,6 +11,7 @@ and `expect` below were written from; it is not read by this file.
 """
 import csv
 import json
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -339,6 +340,37 @@ def test_scenario_14_computes_the_quote_code_side_not_the_model(settings):
     assert '"APPROVED_MOVE": "answer_question"' in seen['user']
     assert '$1,800.00' in seen['user'] and '$5,400.00' in seen['user']
     assert _last_move(settings, person['id']) == 'answer_question'
+
+
+def test_a_new_reply_cancels_a_pending_follow_up_and_is_answered_normally(settings):
+    make_business(settings)
+    person = make_person(settings)
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+    outreach.poll_replies('biz-1', settings=settings, send=smtp, now_utc=DAYTIME,
+                          fetch=fake_imap([inbound('Reach out again in Q2.', uid=11)]),
+                          llm=stub_llm(analysis={'follow_up_when': 'next_quarter'}))
+    assert _last_move(settings, person['id']) == 'defer'
+    with connect(settings.db_path) as db:
+        assert db.execute('SELECT 1 FROM follow_ups WHERE person_id=?', (person['id'],)).fetchone()
+
+    two_days_later = DAYTIME + timedelta(days=2)
+    outreach.poll_replies('biz-1', settings=settings, send=smtp, now_utc=two_days_later,
+                          fetch=fake_imap([inbound("Actually let's talk now.", uid=12)], uidvalidity=1),
+                          llm=stub_llm(analysis={'ready': True, 'problem': 'x', 'desired_outcome': 'y'}))
+    assert _last_move(settings, person['id']) != 'defer'
+    assert len([row for row in smtp.sent]) == 3  # greet, the defer confirmation, and this new reply
+    with connect(settings.db_path) as db:
+        assert not db.execute('SELECT 1 FROM follow_ups WHERE person_id=?', (person['id'],)).fetchone()
+        assert db.execute("SELECT 1 FROM log WHERE person_id=? AND event='follow_up_cancelled'",
+                          (person['id'],)).fetchone()
+
+
+def test_a_concrete_follow_up_date_outranks_a_timing_objection(settings):
+    business = {'offer_text': 'x', 'payment_link': 'y'}
+    analysis = dict(outreach.ANALYSIS_FIELDS, objection='call back later', objection_cause='timing',
+                    follow_up_when='next_month')
+    assert outreach.decide(analysis, set(), business) == outreach.DEFER
 
 
 def test_asks_price_without_any_price_source_goes_to_handoff_not_a_guess(settings):

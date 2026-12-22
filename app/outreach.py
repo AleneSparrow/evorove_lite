@@ -421,7 +421,10 @@ def decide(analysis, sent_moves, business):
     direct enough that the analysis step could name it) get answered before
     objection handling or discovery start -- a direct "how much", "do you
     serve Round Rock" or "let's call" is never met with the same discovery
-    question twice running.
+    question twice running. A concrete follow_up_when outranks an objection
+    too: "call me back after the holidays" names a timing objection as far as
+    the model is concerned, but giving an actual date to come back to is the
+    client telling us what to do with the timing, not something to argue with.
     """
     if analysis.get('contact_gone'):
         return CONTACT_GONE
@@ -439,10 +442,10 @@ def decide(analysis, sent_moves, business):
         if analysis.get('asks_price') and not price_answerable(business):
             return HANDOFF  # a backstop regardless of question_answerable: never invent a price
         return ANSWER_QUESTION if analysis.get('question_answerable') else HANDOFF
-    if analysis['objection']:
-        return ANSWER_OBJECTION if analysis['objection_cause'] else DIAGNOSE_OBJECTION
     if analysis.get('follow_up_when'):
         return DEFER
+    if analysis['objection']:
+        return ANSWER_OBJECTION if analysis['objection_cause'] else DIAGNOSE_OBJECTION
     if not analysis['problem'] or not analysis['desired_outcome']:
         return ASK_DISCOVERY
     if CONFIRM_NEED not in sent_moves:
@@ -1173,6 +1176,7 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
         return stop_contact(settings, business_id, person, 'hostile_reply')
     if person['stage'] in {'done', 'lost'}:
         return True  # shown on the card, not answered
+    cancel_pending_follow_up(settings, business_id, person['id'])
     person = people_card.capture(settings, business, person, text, llm=llm)
     references = ' '.join(part for part in (message['references'], message['message_id']) if part)
     attempt_reply(settings, business, person, in_reply_to=message['message_id'], references=references,
@@ -1474,6 +1478,19 @@ def create_referral(settings, business, person, analysis, *, now_utc=None):
                    (business['id'], person['id'], 'referral_created', new_id, now()))
         row = db.execute('SELECT * FROM people WHERE id=?', (new_id,)).fetchone()
     return dict(row)
+
+
+def cancel_pending_follow_up(settings, business_id, person_id):
+    """A new reply means the client re-engaged before the date they asked us
+    to wait for: the pending nurture note no longer applies, and the agent
+    goes back to answering them normally instead of staying silent for it."""
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT id FROM follow_ups WHERE person_id=? AND sent_at IS NULL', (person_id,)).fetchone()
+        if not row:
+            return
+        db.execute('DELETE FROM follow_ups WHERE id=?', (row['id'],))
+        db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                   (business_id, person_id, 'follow_up_cancelled', '', now()))
 
 
 def schedule_follow_up(settings, business, person, analysis, now_utc):

@@ -527,6 +527,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       mailbox=business_setup.mailbox_view(raw), outlook_configured=outlook.configured(s),
                       mailbox_error=business_setup.MAILBOX_MESSAGES.get(error_code or ''),
                       has_mailing_address=business_setup.has_mailing_address(raw),
+                      price_rule=business_setup.price_rule_view(raw), price_units=business_setup.PRICE_UNITS,
                       ai_ready=keys.available(s, bid),
                       sign_in_methods=auth.sign_in_methods(s, user['id']),
                       ai_key=keys.public_view(s, bid), ai_usage=keys.month_usage(s, bid),

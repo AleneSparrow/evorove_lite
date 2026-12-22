@@ -55,6 +55,15 @@ def test_hourly_rule():
     assert '$135.00' in pricing.quote_facts(result)
 
 
+def test_an_optional_minimum_floors_a_small_quote():
+    rule = biz(price_rule=json.dumps({'unit': 'sq_ft', 'price_per_unit': 0.12, 'minimum': 100}))
+    ok, result = pricing.quote(rule, '1 office, 500 sq ft.')  # 500 * 0.12 = $60, below the $100 minimum
+    assert ok
+    assert result['per_visit'] == 100.0
+    ok, result = pricing.quote(rule, '3 offices, 5,000 sq ft each, cleaned 3x a week.')  # well above it
+    assert result['per_visit'] == 1800.0 and result['weekly'] == 5400.0  # weekly uses the floored per-visit
+
+
 def test_malformed_price_rule_is_treated_as_absent():
     assert pricing.load_rule({'price_rule': 'not json'}) is None
     assert pricing.load_rule({'price_rule': '{"unit": "sq_ft"}'}) is None  # no price_per_unit

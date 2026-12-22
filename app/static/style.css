@@ -295,6 +295,9 @@ legend{padding:0 8px;font-weight:600}
 .keyword-add{display:flex;gap:8px;align-items:stretch}
 .keyword-add input{flex:1;min-width:0}
 .keyword-add button{margin-top:8px}
+.price-rule-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.price-rule-row select{flex:1 1 140px;min-width:0}
+.price-rule-row input{flex:1 1 120px;min-width:0}
 .mailbox-connect{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;margin:16px 0 4px}
 .mailbox .mailbox-connect form{margin:0}
 details.other-email{padding:0;border:0}

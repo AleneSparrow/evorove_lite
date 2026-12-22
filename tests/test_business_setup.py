@@ -235,6 +235,50 @@ def test_sender_name_and_company_contacts_save(client, settings):
         'Ana at Acme', '+1 (512) 555-0100', 'hello@acme.example', 'https://acme.example')
 
 
+# --- pricing rule + service area ---------------------------------------------------------
+
+def test_pricing_rule_and_service_area_save(client, settings):
+    signup(client)
+    assert save(client, price_rule_unit='sq_ft', price_rule_amount='0.12', price_rule_minimum='50',
+                service_area='Austin metro, including Round Rock').status_code == 303
+    row = business(settings)
+    assert json.loads(row['price_rule']) == {'unit': 'sq_ft', 'price_per_unit': 0.12, 'minimum': 50.0}
+    assert row['service_area'] == 'Austin metro, including Round Rock'
+    page = client.get('/app/settings').text
+    assert 'value="0.12"' in page and 'Austin metro' in page
+
+
+def test_pricing_rule_clears_when_left_blank(client, settings):
+    signup(client)
+    save(client, price_rule_unit='hour', price_rule_amount='40')
+    assert business(settings)['price_rule'] is not None
+    assert save(client, price_rule_unit='', price_rule_amount='', service_area='').status_code == 303
+    row = business(settings)
+    assert row['price_rule'] is None
+    assert row['service_area'] is None
+
+
+@pytest.mark.parametrize('fields,message', [
+    ({'price_rule_amount': '12'}, 'pricing unit'),
+    ({'price_rule_unit': 'sq_ft'}, 'Enter a price'),
+    ({'price_rule_unit': 'sq_ft', 'price_rule_amount': '-5'}, 'between 0 and'),
+    ({'price_rule_unit': 'bogus', 'price_rule_amount': '5'}, 'pricing unit'),
+])
+def test_pricing_rule_rejects_incomplete_or_invalid_input(client, settings, fields, message):
+    signup(client)
+    response = save(client, **fields)
+    assert response.status_code == 400
+    assert message in response.text
+    assert business(settings)['price_rule'] is None
+
+
+def test_service_area_over_the_limit_is_rejected(client, settings):
+    signup(client)
+    response = save(client, service_area='x' * 501)
+    assert response.status_code == 400
+    assert business(settings)['service_area'] is None
+
+
 # --- welcome email + Help me write -----------------------------------------------------------
 
 def test_welcome_email_saves_up_to_3000_characters(client, settings):

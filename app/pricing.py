@@ -34,7 +34,8 @@ def extract_quantities(text):
 
 def load_rule(business):
     """The owner's configured PRICE_RULE, or None when they have not set one.
-    {"unit": "sq_ft"|"hour"|"unit", "price_per_unit": 0.12}."""
+    {"unit": "sq_ft"|"hour"|"item"|"visit", "price_per_unit": 0.12, "minimum": 50}
+    (minimum is optional)."""
     raw = (business or {}).get('price_rule')
     if not raw:
         return None
@@ -78,9 +79,15 @@ def quote(business, text):
         per_visit = round(quantities['locations'] * quantities.get('area_sq_ft', 1) * price, 2)
         result = {'per_visit': per_visit, 'unit': unit, 'locations': quantities['locations'],
                   'area_sq_ft': quantities.get('area_sq_ft')}
+    minimum = rule.get('minimum')
+    if minimum is not None:
+        try:
+            result['per_visit'] = max(result['per_visit'], round(float(minimum), 2))
+        except (TypeError, ValueError):
+            pass
     if 'visits_per_week' in quantities:
         result['visits_per_week'] = quantities['visits_per_week']
-        result['weekly'] = round(per_visit * quantities['visits_per_week'], 2)
+        result['weekly'] = round(result['per_visit'] * quantities['visits_per_week'], 2)
     return True, result
 
 
@@ -102,5 +109,6 @@ def missing_facts(result, rule_unit=''):
     missing = result.get('missing') or []
     if missing == ['price_rule']:
         return ''
-    label = {'sq_ft': 'per square foot', 'hour': 'per hour'}.get(unit, 'per unit')
+    label = {'sq_ft': 'per square foot', 'hour': 'per hour', 'item': 'per item', 'visit': 'per visit'}.get(
+        unit, 'per unit')
     return f"We price {label}. To quote exactly, ask for: {', '.join(missing)}."
