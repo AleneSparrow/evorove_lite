@@ -311,10 +311,10 @@ def test_scheduler_due_times_dedup_and_failure(client, settings, monkeypatch):
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',outreach_paused=0")
     enable_ai(settings, bid)
     client.portal.call(jobs.tick, clock)
-    assert [kind for _, kind, _ in scheduled] == ['search', 'send', 'poll']  # 08:00 Eastern, even though owner time is 20:00
+    assert [kind for _, kind, _ in scheduled] == ['search', 'send', 'poll', 'follow_up']  # 08:00 Eastern, even though owner time is 20:00
     scheduled.clear()
     client.portal.call(jobs.tick, clock.replace(hour=2))
-    assert [kind for _, kind, _ in scheduled] == ['send', 'poll']
+    assert [kind for _, kind, _ in scheduled] == ['send', 'poll', 'follow_up']
     scheduled.clear()
     client.portal.call(jobs.tick, clock.replace(hour=6))
     assert [kind for _, kind, _ in scheduled] == ['poll']  # Quiet in every US zone

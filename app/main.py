@@ -190,7 +190,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                 "SELECT kind,max(finished_at) AS last_success_at FROM runs "
                 "WHERE status='ok' GROUP BY kind")}
         scheduler = {kind: {'last_success_at': rows.get(kind)}
-                     for kind in ('search', 'send', 'poll')}
+                     for kind in ('search', 'send', 'poll', 'follow_up')}
         last_search = rows.get('search')
         stale = True
         if last_search:

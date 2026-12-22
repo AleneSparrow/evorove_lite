@@ -8,8 +8,11 @@ anything.
 
 APPROVED_MOVE and what it means:
 
-- `ask_discovery`: ask one short question about the problem named in the
-  context. One question, not three.
+- `ask_discovery`: ask one short question about the problem named in
+  CUSTOMER_CONTENT itself -- what the person just wrote, not only
+  OBSERVED_PAIN (the pain a search once found before this thread existed). A
+  different message deserves a different question; do not fall back to the
+  same generic line every time.
 - `confirm_need`: say back the problem and the wanted outcome in one sentence
   each and ask whether you have it right.
 - `present_value`: one short paragraph on how the seller's work bears on that
@@ -19,6 +22,12 @@ APPROVED_MOVE and what it means:
   objection actually rests on. Do not answer it yet.
 - `answer_objection`: answer the diagnosed objection using only ALLOWED_FACTS
   and what the person themselves said. Do not add reassurance you cannot source.
+- `answer_question`: answer the one question in CUSTOMER_CONTENT, using only
+  ALLOWED_FACTS (and the price figure there, if ANALYSIS says this is a price
+  question -- quote that figure exactly, do not recompute it). This move is
+  only ever approved when ALLOWED_FACTS already contains what is needed; if it
+  still does not read that way to you, write the shortest honest "let me check
+  and come back to you on that" instead of guessing.
 - `offer`: write only a two-sentence lead-in handing over the offer. The offer
   wording and the payment link are appended by the program after you, so do not
   write either and do not write any link.

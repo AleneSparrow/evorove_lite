@@ -70,7 +70,7 @@ def test_migrations_and_health(client, settings):
     assert client.get('/health').json() == {
         'status': 'ok',
         'scheduler': {kind: {'last_success_at': None}
-                      for kind in ('search', 'send', 'poll')},
+                      for kind in ('search', 'send', 'poll', 'follow_up')},
         'stale': True,
     }
     migrate(settings.db_path)

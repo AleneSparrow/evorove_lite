@@ -37,7 +37,7 @@ def test_search_is_active_pro_only(client, settings, monkeypatch, plan, status, 
     client.portal.call(finish)
 
 
-@pytest.mark.parametrize('plan,expected', [('starter',['send','poll']), ('pro',['search','send','poll'])])
+@pytest.mark.parametrize('plan,expected', [('starter',['send','poll','follow_up']), ('pro',['search','send','poll','follow_up'])])
 def test_scheduler_search_entitlement_keeps_email_jobs(client, settings, monkeypatch, plan, expected):
     signup(client)
     activate(settings, plan)

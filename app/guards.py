@@ -111,6 +111,9 @@ def can_send(business_id, email, now_utc, *, settings=None, kind='greet'):
             return False, 'base_url_required'
         if db.execute('SELECT 1 FROM suppressions WHERE business_id=? AND email=?', (business_id, address)).fetchone():
             return False, 'suppressed'
+        domain = address.rsplit('@', 1)[-1]
+        if db.execute('SELECT 1 FROM domain_stoplist WHERE business_id=? AND domain=?', (business_id, domain)).fetchone():
+            return False, 'domain_suppressed'
         person = db.execute('SELECT us_state FROM people WHERE business_id=? AND lower(email)=?',
                             (business_id, address)).fetchone()
         if quiet_now(business, now_utc, recipient_zone(person['us_state'] if person else None)):
@@ -170,3 +173,23 @@ def suppress(settings, business_id, email, reason):
     with connect(settings.db_path) as db:
         db.execute('INSERT OR IGNORE INTO suppressions VALUES (?,?,?,?)',
                    (business_id, (email or '').strip().lower(), reason[:64], now()))
+
+
+def stop_domain(settings, business_id, domain, reason):
+    """Idempotent. Nobody at this domain is ever emailed again (can_send checks it)."""
+    from .db import now
+    domain = (domain or '').strip().lower()
+    if not domain:
+        return
+    with connect(settings.db_path) as db:
+        db.execute('INSERT OR IGNORE INTO domain_stoplist VALUES (?,?,?,?)',
+                   (business_id, domain, reason[:64], now()))
+
+
+def follow_up_pending(settings, person_id, now_utc):
+    """True while a DEFER reply has promised to write back later and that date
+    has not yet arrived -- nothing else writes to this person in the meantime."""
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT 1 FROM follow_ups WHERE person_id=? AND sent_at IS NULL AND due_at>? LIMIT 1',
+                         (person_id, now_utc.isoformat())).fetchone()
+    return bool(row)

@@ -41,7 +41,7 @@ def test_cancelled_access_across_webhook_import_search_and_scheduler(client, set
     calls = []
     monkeypatch.setattr(jobs, 'dispatch', lambda bid, kind, since=None: calls.append(kind))
     client.portal.call(jobs.tick, moment)
-    assert calls == ((['search'] if plan == 'pro' else []) + ['send', 'poll'] if allowed else [])
+    assert calls == ((['search'] if plan == 'pro' else []) + ['send', 'poll', 'follow_up'] if allowed else [])
     assert client.get('/app/search-preview/status').status_code == (200 if allowed and plan == 'pro' else 403)
 
 
@@ -58,7 +58,7 @@ def test_scheduler_runs_send_and_search_for_client_zero_without_a_subscription(c
     calls = []
     monkeypatch.setattr(jobs, 'dispatch', lambda bid, kind, since=None: calls.append((bid, kind)))
     client.portal.call(jobs.tick, moment)
-    assert calls == [(zero, 'search'), (zero, 'send'), (zero, 'poll')]
+    assert calls == [(zero, 'search'), (zero, 'send'), (zero, 'poll'), (zero, 'follow_up')]
 
 
 def test_scheduler_does_not_run_for_an_ordinary_business_without_a_subscription(client, settings, monkeypatch):

@@ -413,10 +413,25 @@ def test_a_hostile_reply_stops_contact_without_an_answer(settings):
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
     outreach.poll_replies('biz-1', settings=settings, send=smtp,
-                          fetch=fake_imap([inbound('This is spam and I will report you.')]), llm=stub_llm())
+                          fetch=fake_imap([inbound('You are rude scammers.')]), llm=stub_llm())
     assert people(settings)[0]['stage'] == 'lost'
     assert len(smtp.sent) == 1
-    assert ('outreach_stopped', 'reply_opt_out') in log_events(settings)
+    assert ('outreach_stopped', 'hostile_reply') in log_events(settings)
+
+
+def test_a_spam_complaint_stops_contact_and_notifies_the_owner(settings):
+    # A filed complaint (as opposed to a plain opt-out) also tells the owner --
+    # it is reputation risk, not just one lost lead.
+    make_business(settings)
+    make_person(settings)
+    smtp = FakeSmtp()
+    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
+    outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                          fetch=fake_imap([inbound('This is spam and I will report you.')]), llm=stub_llm())
+    assert people(settings)[0]['stage'] == 'lost'
+    assert len(smtp.sent) == 1  # the first letter only; no reply to a complaint
+    assert ('outreach_stopped', 'legal_or_spam_complaint') in log_events(settings)
+    assert any(event == 'handoff_needed' for event, _ in log_events(settings))
 
 
 def test_hostility_the_model_spots_also_stops_contact(settings):

@@ -331,7 +331,7 @@ def test_scheduler_tick_follows_the_agent_switch(client, settings, monkeypatch):
     assert [args for args in dispatched if args[0] == bid] == []
     form(client, '/app/settings', '/app/settings/agent', agent='on')
     client.portal.call(jobs.tick, afternoon)
-    assert {args[1] for args in dispatched if args[0] == bid} == {'search', 'send', 'poll'}
+    assert {args[1] for args in dispatched if args[0] == bid} == {'search', 'send', 'poll', 'follow_up'}
 
 
 # --- search bridge ------------------------------------------------------------------------

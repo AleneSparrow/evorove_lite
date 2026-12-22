@@ -87,6 +87,12 @@ class Scheduler:
                         db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
                     return
                 found, sent = outreach.poll_replies(business_id), 0
+            elif kind == 'follow_up':
+                if not keys.available(self.settings, business_id):
+                    with connect(self.settings.db_path) as db:
+                        db.execute("UPDATE runs SET status='skipped',finished_at=? WHERE id=?", (now(), run_id))
+                    return
+                found, sent = 0, outreach.send_due_follow_ups(business_id)
             else:
                 raise ValueError('Unknown job kind')
             with connect(self.settings.db_path) as db:
@@ -126,9 +132,10 @@ class Scheduler:
             day = guards._owner_day_start(self.settings, current)
             if current.hour >= 13 and billing.can_search(business, current, settings=self.settings):
                 self.dispatch(bid, 'search', day)
-            for kind, interval in (('send', 15), ('poll', 5)):
+            for kind, interval in (('send', 15), ('poll', 5), ('follow_up', 15)):
                 # Scheduler opens a US-wide window; guards check each recipient immediately before SMTP.
-                if kind == 'send' and not any(allowed_hours(business, current, recipient_zone) for recipient_zone in US_ZONES):
+                if kind in ('send', 'follow_up') and not any(
+                        allowed_hours(business, current, recipient_zone) for recipient_zone in US_ZONES):
                     continue
                 bucket = current.replace(minute=current.minute // interval * interval, second=0, microsecond=0)
                 self.dispatch(bid, kind, bucket.isoformat())

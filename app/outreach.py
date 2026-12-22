@@ -24,7 +24,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, calendar, gmail, guards, outlook, people_card
+from . import billing, calendar, gmail, guards, outlook, people_card, pricing
 from . import llm as llm_api
 from .db import ROOT, connect, now
 from .keys import available
@@ -81,20 +81,57 @@ AUTO_SUBJECT = re.compile(r'^(automatic reply|auto(matic)?[- ]?reply|out of (the
 OPT_OUT_LINE = frozenset({'no', 'no thanks', 'no thank you', 'nope', 'stop', 'unsubscribe', 'remove',
                           'remove me', 'please remove me', 'not interested', 'no interest'})
 OPT_OUT_ANYWHERE = re.compile(
-    r'\b(unsubscribe|remove me|take me off|stop (emailing|contacting|writing|sending)|'
-    r"do not (email|contact)|don'?t (email|contact)|not interested)\b", re.IGNORECASE)
-HOSTILE = re.compile(r'\b(spam|scam|report (you|this)|fcc|ftc|attorney|lawyer|sue you|harass\w*)\b', re.IGNORECASE)
+    r'\b(unsubscribe|remove me|take me off|take us off|stop (emailing|contacting|writing|sending)|'
+    r'stop contacting our company|'
+    r"do not (email|contact)|don'?t (email|contact)|don'?t contact (anyone|us)\b|"
+    r'remove (us|our (whole )?company|everyone|all of us)\b|not interested)\b', re.IGNORECASE)
+# The subset of OPT_OUT_ANYWHERE that asks to stop writing to the whole domain,
+# not just this one address -- guards.stop_domain is only called for these.
+DOMAIN_OPT_OUT = re.compile(
+    r'remove (us|our (whole )?company|everyone|all of us)\b|take us off\b|'
+    r"don'?t contact (anyone|us)\b|stop contacting our company\b", re.IGNORECASE)
+HOSTILE = re.compile(r'\b(scam\w*|harass\w*|rude)\b', re.IGNORECASE)
+# A legal threat or a filed spam complaint: stop-listed and the owner is told,
+# but never argued with -- no reply goes out either way.
+LEGAL_OR_SPAM_COMPLAINT = re.compile(
+    r'\battorney\b|\blawyer\b|\bsue\b|\bftc\b|\bfcc\b|can-?spam|\bthis is spam\b|\breported\b', re.IGNORECASE)
+# Profanity, including the asterisked and symbol-censored spellings. Stop-listed,
+# never answered -- arguing with abuse is not a sales move.
+PROFANITY = re.compile(
+    r'f[\*#@%]+\s*(ck)?\s*off\b|\bfuck\w*\b|\bf\*\*+\b|\bshit\w*\b|\basshole\w*\b', re.IGNORECASE)
+# A mail SYSTEM telling us a letter never arrived -- never a reply from the lead,
+# and never counted as the lead saying no.
+BOUNCE = re.compile(
+    r'mailer-daemon|postmaster|mail delivery subsystem|undeliverable|'
+    r'delivery status notification|address not found', re.IGNORECASE)
+MAILBOX_STALE = re.compile(r'(?:this )?mailbox is no longer (?:being )?monitored', re.IGNORECASE)
+# A mail FILTER telling the owner a letter looked like spam -- reputation risk to
+# flag, never grounds to call the lead hostile (HOSTILE/LEGAL match "spam" too
+# loosely to tell the two apart on their own).
+DELIVERABILITY_NOTICE = re.compile(
+    r'flagged as spam by our filter|quarantined|message was blocked|blocked by (our|the) filter', re.IGNORECASE)
+TICKET_OR_RECEIPT = re.compile(
+    r'ticket #?\d+ has been created|a ticket has been created|^read receipt:|'
+    r'disposition-notification|your message was read\b', re.IGNORECASE)
+VERIFY_LINK = re.compile(r'complete (this |the )?verification to deliver|verify (your|the) sender', re.IGNORECASE)
 
 GREET, ASK_DISCOVERY, CONFIRM_NEED, PRESENT_VALUE = 'greet', 'ask_discovery', 'confirm_need', 'present_value'
 DIAGNOSE_OBJECTION, ANSWER_OBJECTION = 'diagnose_objection', 'answer_objection'
 OFFER, NURTURE, END_CONTACT, HANDOFF = 'offer', 'nurture', 'end_contact', 'handoff'
 BOOK_MEETING, MEETING_BOOKED = 'book_meeting', 'meeting_booked'
+ANSWER_QUESTION = 'answer_question'
+DEFER = 'defer'  # a concrete date to write back was agreed; nothing else is sent until then
+REFERRED = 'referred'  # this person pointed us at someone else; they are thanked and left alone
+CONTACT_GONE = 'contact_gone'  # left the company, passed away, a personal inbox, the wrong company
+HONESTY = 'honesty'  # "is this a bot", "who are you" -- one true sentence, no model
+FACT_CORRECTION = 'fact_correction'  # we got a fact wrong and they said so
+CALLBACK_REQUESTED = 'callback_requested'  # a phone number and a time to call it
 WANTS_MEETING = re.compile(
     r'\b(meet(ing)?|call|schedule|book (a )?time|calendar|zoom|google meet)\b', re.I)
 
 # A handoff's and a closing's exact wording are server-controlled, as in the old
-# validator: these two moves are never phrased by the model.
-VERBATIM_MOVES = frozenset({HANDOFF, END_CONTACT, MEETING_BOOKED})
+# validator: these moves are never phrased by the model.
+VERBATIM_MOVES = frozenset({HANDOFF, END_CONTACT, MEETING_BOOKED, REFERRED})
 
 # One honest sentence per move. Used when the model is unavailable or writes
 # something the validator rejects -- never an improvised answer.
@@ -104,6 +141,7 @@ SAFE_FALLBACK = {
     PRESENT_VALUE: 'Thanks for the detail. I think this is close to what we do; may I send you the specifics?',
     DIAGNOSE_OBJECTION: 'That is fair. So I answer the right thing: is it the cost, the timing, or the fit?',
     ANSWER_OBJECTION: 'That is a fair point, and I would rather answer it properly than quickly. May I come back to you on it?',
+    ANSWER_QUESTION: 'Good question — let me give you a straight answer rather than guess.',
     OFFER: 'Here is what I can put in front of you.',
     NURTURE: 'Understood, and no pressure from me. If this moves up your list later, write back and I will pick it up.',
     END_CONTACT: 'Understood — I will leave it there. Thank you for the reply.',
@@ -111,7 +149,114 @@ SAFE_FALLBACK = {
              'so I am passing it on and someone will come back to you.',
     BOOK_MEETING: 'Here are the next times that work.',
     MEETING_BOOKED: 'You are booked. A calendar invitation is on its way.',
+    REFERRED: 'Thank you for pointing me the right way — I will follow up there instead.',
 }
+
+FIXED_CONTACT_GONE_TEXT = {
+    'passed_away': "I'm very sorry for your loss. Thank you for letting us know.",
+    'left_company': "Apologies — I'll update our records. Thanks for letting me know.",
+    'personal_email': "Apologies — I've removed your address and won't contact you again.",
+    'wrong_company': "Apologies for the mix-up — I'll correct our records and won't write again.",
+}
+
+HONESTY_SUBJECT = re.compile(r'\b(is this a bot|chatgpt|are you (a )?real|automated|ai assistant)\b', re.I)
+
+
+def sender_first_name(business):
+    name = (business.get('sender_name') or business.get('name') or '').strip()
+    return name.split()[0] if name else 'our team'
+
+
+def honesty_reply(kind, business, person):
+    """One true sentence. No model: whatever a prospect asks here, a wrong
+    answer is worse than an awkward one."""
+    sender = (business.get('sender_name') or business.get('name') or '').strip()
+    first = sender_first_name(business)
+    if kind == 'how_found':
+        source = (person.get('source_url') or '').strip()
+        if source == 'owner':
+            return 'You were already one of our contacts, so I wrote to introduce us.'
+        if source.lower().startswith('http'):
+            return 'I came across your company’s website.'
+        return 'I came across your company’s own public details while we were researching who to reach out to.'
+    if kind == 'who_are_you':
+        address = (business.get('postal_address') or '').strip()
+        name = (business.get('name') or sender or '').strip()
+        return (name + (', ' + address if address else '')).strip() or "I'm writing for the team you heard from."
+    # is_bot / real_person / chatgpt: the same one true sentence either way.
+    return (f"I'm an AI assistant working for {sender or 'our team'}. "
+            f"{first} reads every conversation and is happy to talk directly.")
+
+
+def defer_confirmation(analysis, business, person, moment):
+    local_date = resolve_follow_up_date(analysis.get('follow_up_when'), moment)
+    phrase = format_follow_up_date(local_date, moment) if local_date else 'soon'
+    return f'Will do — I will write you {phrase}.'
+
+
+def callback_confirmation(analysis, business, person, moment):
+    return f'Thanks — {sender_first_name(business)} will reach out at that time.'
+
+
+FIXED_REPLIES = {
+    CONTACT_GONE: lambda analysis, business, person, moment: FIXED_CONTACT_GONE_TEXT.get(
+        analysis.get('contact_gone'), FIXED_CONTACT_GONE_TEXT['left_company']),
+    HONESTY: lambda analysis, business, person, moment: honesty_reply(analysis.get('honesty_question'), business, person),
+    FACT_CORRECTION: lambda analysis, business, person, moment: (
+        "Apologies for the error — thank you for the correction. I have made a note of it."),
+    DEFER: defer_confirmation,
+    CALLBACK_REQUESTED: callback_confirmation,
+}
+
+# Tokens the analysis step may hand back for a vague "later" with no exact date,
+# resolved against the moment the reply is composed, in UTC calendar days.
+FOLLOW_UP_TOKENS = {
+    'next_week': timedelta(days=7), 'next_month': timedelta(days=30),
+    'next_quarter': timedelta(days=90), 'in_6_months': timedelta(days=182),
+}
+
+
+def resolve_follow_up_date(when, moment):
+    """A date() to write back on, or None when `when` names nothing usable.
+    An ISO date from the model wins; a handful of plain-English tokens cover
+    what it cannot resolve to a calendar date on its own."""
+    when = (when or '').strip()
+    if not when:
+        return None
+    try:
+        return datetime.fromisoformat(when).date()
+    except ValueError:
+        pass
+    if when == 'after_holidays':
+        year = moment.year if moment.month < 12 else moment.year + 1
+        candidate = datetime(year, 1, 2, tzinfo=timezone.utc)
+        if candidate <= moment:
+            candidate = datetime(year + 1, 1, 2, tzinfo=timezone.utc)
+        return candidate.date()
+    delta = FOLLOW_UP_TOKENS.get(when)
+    return (moment + delta).date() if delta else None
+
+
+def format_follow_up_date(local_date, moment):
+    """A weekday name inside the next week, else a plain month/day -- never a
+    bare ISO date in a sentence meant for a person."""
+    days_out = (local_date - moment.date()).days
+    if 0 <= days_out <= 6:
+        return local_date.strftime('%A')
+    return local_date.strftime('%B') + ' ' + str(local_date.day)
+
+
+def follow_up_due_at(when, person, moment):
+    """The UTC instant of 9am on the agreed date, in the recipient's own
+    timezone -- a reminder email never lands at 3am for someone else's reply."""
+    local_date = resolve_follow_up_date(when, moment)
+    if not local_date:
+        return None
+    from datetime import time as _time
+    from zoneinfo import ZoneInfo
+    zone = guards.recipient_zone(person.get('us_state'))
+    local_dt = datetime.combine(local_date, _time(9, 0), tzinfo=ZoneInfo(zone))
+    return local_dt.astimezone(timezone.utc)
 
 CALENDAR_HOLD = 'Let me check my calendar and get back to you with a time.'
 BOTH_ASK = (
@@ -154,7 +299,10 @@ def meeting_confirmation(business, person, meeting):
     return '\n'.join(lines)
 
 ANALYSIS_FIELDS = {'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
-                   'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False}
+                   'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False,
+                   'question': '', 'question_answerable': False, 'asks_price': False, 'asks_call': False,
+                   'follow_up_when': '', 'referral_name': '', 'referral_email': '',
+                   'contact_gone': '', 'honesty_question': '', 'fact_correction': ''}
 ANALYSIS_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': sorted(ANALYSIS_FIELDS), 'properties': {
     name: {'type': 'boolean' if isinstance(default, bool) else 'string'}
     for name, default in ANALYSIS_FIELDS.items()}}
@@ -263,11 +411,38 @@ def analysis_from(payload):
 
 def decide(analysis, sent_moves, business):
     """One governed move. Precedence is the old SalesPolicyEngine's, trimmed to
-    email: no booking, no callback, no owner-fact round trip."""
+    email: no booking, no callback, no owner-fact round trip.
+
+    The delicate and honesty cases (contact_gone, honesty_question,
+    fact_correction, a referral) come first and win outright: they are fixed,
+    model-free replies, never handed to a person, whatever else the message
+    also says. requires_human then takes every message that genuinely needs
+    one. Only after that does an explicit question in the message (anything
+    direct enough that the analysis step could name it) get answered before
+    objection handling or discovery start -- a direct "how much", "do you
+    serve Round Rock" or "let's call" is never met with the same discovery
+    question twice running.
+    """
+    if analysis.get('contact_gone'):
+        return CONTACT_GONE
+    if analysis.get('honesty_question'):
+        return HONESTY
+    if analysis.get('fact_correction'):
+        return FACT_CORRECTION
+    if analysis.get('referral_email'):
+        return REFERRED
     if analysis['requires_human']:
         return HANDOFF
+    if analysis.get('asks_call'):
+        return BOOK_MEETING if calendar.connected(business) and BOOK_MEETING not in sent_moves else HANDOFF
+    if analysis.get('question'):
+        if analysis.get('asks_price') and not price_answerable(business):
+            return HANDOFF  # a backstop regardless of question_answerable: never invent a price
+        return ANSWER_QUESTION if analysis.get('question_answerable') else HANDOFF
     if analysis['objection']:
         return ANSWER_OBJECTION if analysis['objection_cause'] else DIAGNOSE_OBJECTION
+    if analysis.get('follow_up_when'):
+        return DEFER
     if not analysis['problem'] or not analysis['desired_outcome']:
         return ASK_DISCOVERY
     if CONFIRM_NEED not in sent_moves:
@@ -278,7 +453,8 @@ def decide(analysis, sent_moves, business):
     # One offer per person, ever. A second "I'm ready" does not get a second
     # link -- whatever they actually asked is answered above (objection,
     # missing discovery); anything left over is a plain, link-free check-in.
-    if OFFER not in sent_moves and analysis['ready'] and business['offer_text'] and business['payment_link']:
+    if OFFER not in sent_moves and (analysis['ready'] or analysis.get('asks_price')) \
+            and business['offer_text'] and business['payment_link']:
         return OFFER
     if PRESENT_VALUE not in sent_moves:
         return PRESENT_VALUE
@@ -302,12 +478,66 @@ def validate(text, move, allowed_facts):
     return not problems, problems
 
 
+def allowed_facts(business):
+    """Everything the model may ever state as fact: the owner's own offer
+    wording, plus the plain business details a prospect may ask for directly
+    (service area, mailing address, who is writing). Nothing here is
+    inferred -- an empty business field is simply left out."""
+    parts = []
+    if business.get('offer_text'):
+        parts.append(business['offer_text'].strip())
+    if business.get('service_area'):
+        parts.append('Service area: ' + business['service_area'].strip())
+    if business.get('postal_address'):
+        parts.append('Address: ' + business['postal_address'].strip())
+    name = (business.get('sender_name') or business.get('name') or '').strip()
+    if name:
+        parts.append('Sender: ' + name)
+    return '\n'.join(parts)
+
+
+def price_answerable(business):
+    """True when there is something real to quote from -- a configured price
+    rule, or a number already written into the owner's own offer text."""
+    return pricing.load_rule(business) is not None or bool(re.search(r'[$€£]', business.get('offer_text') or ''))
+
+
+def analysis_facts(business):
+    """ALLOWED_FACTS plus a one-line note of the price rule's unit, so the
+    analysis step's `question_answerable` can tell a price question that is
+    genuinely answerable from one that is not -- without ever seeing the
+    computed numbers themselves, which only compose_reply produces."""
+    facts = allowed_facts(business)
+    rule = pricing.load_rule(business)
+    if rule:
+        facts = (facts + '\nWe price per ' + rule.get('unit', 'unit') + '.').strip()
+    return facts
+
+
+def price_facts_line(business, inbound):
+    """Code computes the quote; this is the one line the model may quote
+    verbatim. Never a number the message itself did not give the inputs for."""
+    ok, result = pricing.quote(business, inbound)
+    if ok:
+        return pricing.quote_facts(result)
+    rule = pricing.load_rule(business)
+    return pricing.missing_facts(result, rule.get('unit', '') if rule else '')
+
+
 def compose_reply(business, person, inbound, analysis, move, *, llm=None, settings=None, google=None, now_utc=None, strict=False):
     """Phrase the decided move, validate it, fall back when it does not pass."""
+    moment = now_utc or datetime.now(timezone.utc)
     if move in VERBATIM_MOVES:
         body = SAFE_FALLBACK[move]
         return _sign(business, _with_slots(body, move, business, person, settings, google, now_utc))
-    facts = business['offer_text'] or '' if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER, BOOK_MEETING} else ''
+    if move in FIXED_REPLIES:
+        # No model call at all: the delicate cases, honesty, a correction, or a
+        # promised follow-up date are server-controlled wording, the same
+        # discipline as a handoff or a close.
+        return _sign(business, FIXED_REPLIES[move](analysis or {}, business, person, moment))
+    facts = allowed_facts(business) if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER, BOOK_MEETING, ANSWER_QUESTION} else ''
+    if move == ANSWER_QUESTION and (analysis or {}).get('asks_price'):
+        facts = (facts + '\n' + price_facts_line(business, inbound)).strip()
     text = ''
     if llm is not None or available(settings or load(), business['id']):
         try:
@@ -691,7 +921,55 @@ def send_first_letters(business_id: str, *, settings=None, send=None, now_utc=No
                            (business_id, person['id'], 'send_blocked', 'unsafe_pain', now()))
             continue
         subject, body = letter
+        referral_note = (person.get('referral_note') or '').strip()
+        if referral_note:
+            # Whichever opening the letter chose, a referral leads with who sent us instead.
+            body = referral_note + '\n\n' + body
         if deliver(settings, business, person, subject, body, GREET, send=send, now_utc=moment):
+            sent += 1
+    return sent
+
+
+def send_due_follow_ups(business_id: str, *, settings=None, send=None, now_utc=None) -> int:
+    """One short nurture note for every follow_ups row whose date has arrived.
+    This is the only thing that writes to a person while guards.follow_up_pending
+    is true for them -- because by the time this runs, it no longer is."""
+    settings = settings_or_default(settings)
+    moment = now_utc or datetime.now(timezone.utc)
+    with connect(settings.db_path) as db:
+        business = db.execute('SELECT * FROM businesses WHERE id=?', (business_id,)).fetchone()
+        if not business:
+            raise ValueError('Unknown business')
+        business = dict(business)
+        due = [dict(row) for row in db.execute(
+            "SELECT f.* FROM follow_ups f JOIN people p ON p.id=f.person_id "
+            "WHERE f.business_id=? AND f.sent_at IS NULL AND f.due_at<=? AND p.stage NOT IN ('done','lost')",
+            (business_id, moment.isoformat()))]
+    send = send or default_send(settings, business)
+    sent = 0
+    for row in due:
+        with connect(settings.db_path) as db:
+            person = db.execute('SELECT * FROM people WHERE id=?', (row['person_id'],)).fetchone()
+        if not person:
+            with connect(settings.db_path) as db:
+                db.execute('UPDATE follow_ups SET sent_at=? WHERE id=?', (now(), row['id']))
+            continue
+        person = dict(person)
+        allowed, reason = guards.can_send(business_id, person['email'], moment, settings=settings, kind='reply')
+        if not allowed:
+            log_event(settings, business_id, person['id'], 'reply_blocked', reason)
+            continue  # retried on a later tick; the row stays pending
+        with connect(settings.db_path) as db:
+            prior = db.execute(
+                "SELECT smtp_message_id,gmail_thread_id FROM messages WHERE person_id=? ORDER BY created_at DESC LIMIT 1",
+                (person['id'],)).fetchone()
+        body = _sign(business, 'Following up as promised — is this still worth a quick look on your side?')
+        headers = {'In-Reply-To': prior['smtp_message_id']} if prior and prior['smtp_message_id'] else {}
+        delivered = deliver(settings, business, person, 'Re: following up', body, NURTURE, send=send,
+                            headers=headers, now_utc=moment, thread_id=prior['gmail_thread_id'] if prior else None)
+        with connect(settings.db_path) as db:
+            db.execute('UPDATE follow_ups SET sent_at=? WHERE id=?', (now(), row['id']))
+        if delivered:
             sent += 1
     return sent
 
@@ -813,10 +1091,17 @@ def poll_replies(business_id: str, *, settings=None, send=None, fetch=None, llm=
 
 
 def handle_reply(settings, business, message, own_address, *, send, llm=None, now_utc=None):
-    """Store one inbound email once. Opt-out and hostility close the thread
-    right away (no SMTP needed, so no guard can delay them); everything else
-    is handed to attempt_reply, and left for answer_pending_replies to retry
-    if a guard blocks it this time."""
+    """Store one inbound email once, then route it.
+
+    Order matters and nothing below it is reached once a row matches:
+    a mail SYSTEM's own notice (a bounce, a stale mailbox, a filter's spam
+    flag, a ticket or read receipt, a sender-verification link) is never
+    answered and never counted as the lead saying no; profanity and a legal
+    threat or filed spam complaint stop-list the address (the latter also
+    tells the owner) with no reply either way; an ordinary opt-out closes the
+    thread the same way. Only what is left is handed to attempt_reply, and
+    left for answer_pending_replies to retry if a guard blocks it this time.
+    """
     business_id = business['id']
     sender = message['from']
     if not sender or sender == own_address or message['automatic']:
@@ -831,15 +1116,61 @@ def handle_reply(settings, business, message, own_address, *, send, llm=None, no
         if db.execute('SELECT 1 FROM messages WHERE person_id=? AND smtp_message_id=?',
                       (person['id'], message['message_id'])).fetchone():
             return False
+        inbound_id = str(uuid4())
         db.execute('INSERT INTO messages(id,person_id,direction,subject,body,smtp_message_id,gmail_thread_id,created_at)'
                    " VALUES (?,?,'in',?,?,?,?,?)",
-                   (str(uuid4()), person['id'], message['subject'], text, message['message_id'],
+                   (inbound_id, person['id'], message['subject'], text, message['message_id'],
                     message.get('gmail_thread_id'), now()))
         db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
                    (business_id, person['id'], 'inbound', '', now()))
         db.execute('UPDATE people SET updated_at=? WHERE id=?', (now(), person['id']))
-    if is_opt_out(text) or HOSTILE.search(text[:500]):
+
+    def mark_processed():
+        # None of the branches below send a reply, and most leave the person's
+        # stage untouched -- without this, answer_pending_replies would retry
+        # this very message on the next line of this same poll.
+        with connect(settings.db_path) as db:
+            db.execute('UPDATE messages SET reply_processed=1 WHERE id=?', (inbound_id,))
+
+    window = text[:500]
+    if BOUNCE.search(window):
+        mark_email_status(settings, person['id'], 'invalid')
+        log_event(settings, business_id, person['id'], 'email_invalid', 'bounce')
+        mark_processed()
+        return True
+    if MAILBOX_STALE.search(window):
+        mark_email_status(settings, person['id'], 'stale')
+        log_event(settings, business_id, person['id'], 'email_invalid', 'mailbox_stale')
+        mark_processed()
+        return True
+    if DELIVERABILITY_NOTICE.search(window):
+        log_event(settings, business_id, person['id'], 'deliverability_notice', window[:200])
+        from . import notify
+        notify.deliverability_notice(settings, business, text)
+        mark_processed()
+        return True
+    if TICKET_OR_RECEIPT.search(window):
+        log_event(settings, business_id, person['id'], 'auto_notice_ignored', '')
+        mark_processed()
+        return True
+    if VERIFY_LINK.search(window):
+        from . import notify
+        notify.handoff(settings, business, person, dict(ANALYSIS_FIELDS), text)
+        mark_processed()
+        return True
+    if PROFANITY.search(window):
+        return stop_contact(settings, business_id, person, 'profanity')
+    if LEGAL_OR_SPAM_COMPLAINT.search(window):
+        from . import notify
+        stop_contact(settings, business_id, person, 'legal_or_spam_complaint')
+        notify.handoff(settings, business, person, dict(ANALYSIS_FIELDS), text)
+        return True
+    if is_opt_out(text):
+        if DOMAIN_OPT_OUT.search(window):
+            guards.stop_domain(settings, business_id, domain_of(person['email']), 'domain_opt_out')
         return stop_contact(settings, business_id, person, 'reply_opt_out')
+    if HOSTILE.search(window):
+        return stop_contact(settings, business_id, person, 'hostile_reply')
     if person['stage'] in {'done', 'lost'}:
         return True  # shown on the card, not answered
     person = people_card.capture(settings, business, person, text, llm=llm)
@@ -896,7 +1227,8 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
             analysis = analysis_from((llm or llm_api.ask)(
                 prompt('sales_analysis.md'),
                 json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
-                            'THREAD_SUBJECT': subject}, ensure_ascii=False),
+                            'THREAD_SUBJECT': subject, 'ALLOWED_FACTS': analysis_facts(full),
+                            'TODAY': (now_utc or datetime.now(timezone.utc)).date().isoformat()}, ensure_ascii=False),
                 schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
         except Exception:
             if strict:
@@ -906,14 +1238,20 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
     if analysis['hostile']:
         return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
     move = decide(analysis, sent_moves, full)
+    if move == HANDOFF and wants_callback(text):
+        move = CALLBACK_REQUESTED
     if move == BOOK_MEETING:
         gap = booking_gap(settings, person)
         if gap:
             return ASK_DISCOVERY, ask_booking_contact(
                 full, person, text, llm=llm, settings=settings, strict=strict)
-    return move, compose_reply(
-        full, person, text, analysis, move, llm=llm, settings=settings, google=google,
-        now_utc=now_utc, strict=strict)
+    body = compose_reply(full, person, text, analysis, move, llm=llm, settings=settings, google=google,
+                         now_utc=now_utc, strict=strict)
+    # After composing, never before: a personal-email apology or a domain
+    # stop-list must still be the thing that goes out, not something the
+    # suppression it creates blocks first.
+    apply_move_effects(settings, full, person, analysis, move, text, now_utc)
+    return move, body
 
 
 def attempt_reply(settings, business, person, *, in_reply_to, references, subject, text, send, llm=None, now_utc=None,
@@ -959,7 +1297,8 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
             analysis = analysis_from((llm or llm_api.ask)(
                 prompt('sales_analysis.md'),
                 json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
-                            'THREAD_SUBJECT': subject}, ensure_ascii=False),
+                            'THREAD_SUBJECT': subject, 'ALLOWED_FACTS': analysis_facts(full),
+                            'TODAY': (now_utc or datetime.now(timezone.utc)).date().isoformat()}, ensure_ascii=False),
                 schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
         except Exception:
             pass  # an unreadable analysis keeps discovery going; it never invents readiness
@@ -969,14 +1308,23 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
         stop_contact(settings, business_id, person, 'hostile_reply')
         return True  # the thread is closed; there is nothing left to retry
     move = decide(analysis, sent_moves, full)
+    if move == HANDOFF and wants_callback(text):
+        move = CALLBACK_REQUESTED
     prepared = None
     if move == BOOK_MEETING:
         gap = booking_gap(settings, person)
         if gap:
             prepared = ask_booking_contact(full, person, text, llm=llm, settings=settings)
             move = ASK_DISCOVERY
-    return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+    sent = _send_reply(settings, full, person, in_reply_to, references, subject, text,
                        analysis, move, send, llm, now_utc, google, thread_id, prepared=prepared)
+    # After the send is attempted, never before: a personal-email apology or a
+    # domain stop-list must still be the thing that goes out, not something
+    # the suppression it creates blocks first. Each effect is safe to apply
+    # even when the send itself was blocked by an unrelated guard -- the next
+    # answer_pending_replies retry would reach the same, idempotent result.
+    apply_move_effects(settings, full, person, analysis, move, text, now_utc)
+    return sent
 
 
 def _send_reply(settings, business, person, in_reply_to, references, subject, text,
@@ -987,6 +1335,14 @@ def _send_reply(settings, business, person, in_reply_to, references, subject, te
         with connect(settings.db_path) as db:
             db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
                        (business['id'], person['id'], 'reply_blocked', reason, now()))
+        return False
+    if move != DEFER and guards.follow_up_pending(settings, person['id'], moment):
+        # A date to write back was already promised: nothing else goes to this
+        # person until send_due_follow_ups reaches it (the DEFER confirmation
+        # itself is exempt -- it is what created the pending row).
+        with connect(settings.db_path) as db:
+            db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                       (business['id'], person['id'], 'reply_blocked', 'follow_up_pending', now()))
         return False
     reply_subject = (subject or '').strip() or 'Your reply'
     if not reply_subject.casefold().startswith('re:'):
@@ -1055,6 +1411,114 @@ def stop_contact(settings, business_id, person, reason):
         db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
                    (business_id, person['id'], 'outreach_stopped', reason, now()))
     return True
+
+
+def domain_of(email):
+    return (email or '').strip().lower().rsplit('@', 1)[-1]
+
+
+def log_event(settings, business_id, person_id, event, detail):
+    with connect(settings.db_path) as db:
+        db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                   (business_id, person_id, event, str(detail)[:500], now()))
+
+
+def mark_email_status(settings, person_id, status):
+    """'invalid' (a bounce: this address does not exist) or 'stale' (a mailbox
+    nobody reads any more). Never 'lost' and never suppressed -- a dead
+    address is not the lead saying no, just a reason to find another way in."""
+    with connect(settings.db_path) as db:
+        db.execute('UPDATE people SET email_status=?,updated_at=? WHERE id=?', (status, now(), person_id))
+
+
+def deactivate_person(settings, person_id, reason, *, move=None):
+    """Lost, for good -- left the company, passed away, the wrong company, or
+    pointed us at someone else. The same stage guard that already keeps
+    handle_reply and attempt_reply from writing to 'lost'/'done' people
+    covers every one of these without a separate check anywhere else."""
+    with connect(settings.db_path) as db:
+        row = db.execute('SELECT business_id FROM people WHERE id=?', (person_id,)).fetchone()
+        db.execute("UPDATE people SET stage='lost',last_move=?,updated_at=? WHERE id=?",
+                   (move or reason, now(), person_id))
+        if row:
+            db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                       (row['business_id'], person_id, 'contact_deactivated', reason[:64], now()))
+
+
+def create_referral(settings, business, person, analysis, *, now_utc=None):
+    """A referral names someone else to write to instead. Returns the new
+    person dict, or None when there is no real mailbox to write to, or they
+    are already a contact. The first letter to them is referral-aware (see
+    send_first_letters); nothing is sent from here."""
+    email = people_card.real_email(analysis.get('referral_email'))
+    if not email:
+        return None
+    moment = now_utc or datetime.now(timezone.utc)
+    stamp = moment.isoformat()
+    referrer_label = (analysis.get('referral_name') or '').strip() or usable_person_name(person.get('name')) or 'A colleague'
+    with connect(settings.db_path) as db:
+        existing = db.execute('SELECT * FROM people WHERE business_id=? AND lower(email)=?',
+                              (business['id'], email)).fetchone()
+        if existing:
+            return dict(existing)
+        new_id = str(uuid4())
+        db.execute(
+            "INSERT INTO people(id,business_id,name,email,company,website,us_state,segment,pain,evidence_quote,"
+            "source_url,stage,referral_of,referral_note,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,'cold',?,?,?,?)",
+            (new_id, business['id'], (analysis.get('referral_name') or '').strip()[:120], email,
+             person.get('company'), person.get('website'), person.get('us_state'), person.get('segment'),
+             person.get('pain') or '', person.get('evidence_quote') or '', 'referral:' + person['id'],
+             person['id'], referrer_label + ' suggested I reach out.', stamp, stamp))
+        db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                   (business['id'], person['id'], 'referral_created', new_id, now()))
+        row = db.execute('SELECT * FROM people WHERE id=?', (new_id,)).fetchone()
+    return dict(row)
+
+
+def schedule_follow_up(settings, business, person, analysis, now_utc):
+    """One pending row: guards.follow_up_pending keeps everything else from
+    writing to this person until send_due_follow_ups reaches its due_at. A
+    retried attempt_reply (answer_pending_replies) must not stack a second
+    reminder on top of one already pending."""
+    moment = now_utc or datetime.now(timezone.utc)
+    due_at = follow_up_due_at(analysis.get('follow_up_when'), person, moment)
+    if not due_at or guards.follow_up_pending(settings, person['id'], moment):
+        return None
+    follow_up_id = str(uuid4())
+    with connect(settings.db_path) as db:
+        db.execute('INSERT INTO follow_ups(id,business_id,person_id,due_at,reason,created_at) VALUES (?,?,?,?,?,?)',
+                   (follow_up_id, business['id'], person['id'], due_at.isoformat(),
+                    (analysis.get('follow_up_when') or '')[:200], now()))
+    return follow_up_id
+
+
+def wants_callback(text):
+    """A phone number together with a specific time -- not just "call me" --
+    is a job for a person to actually place, however requires_human classified it."""
+    from . import notify
+    summary = notify.extract_summary(text or '')
+    return bool(summary['phone'] and summary['time'])
+
+
+def apply_move_effects(settings, business, person, analysis, move, text, now_utc):
+    """Side effects a move's decision requires beyond its wording: deactivating
+    a contact, creating a referral, scheduling a follow-up, or telling the
+    owner. Called once per decided move, right after decide()."""
+    if move == CONTACT_GONE:
+        deactivate_person(settings, person['id'], analysis.get('contact_gone') or 'contact_gone', move=move)
+        if analysis.get('contact_gone') == 'personal_email':
+            guards.suppress(settings, business['id'], person['email'], 'personal_email')
+    elif move == REFERRED:
+        create_referral(settings, business, person, analysis, now_utc=now_utc)
+        deactivate_person(settings, person['id'], 'referred', move=move)
+    elif move == FACT_CORRECTION:
+        log_event(settings, business['id'], person['id'], 'fact_correction', analysis.get('fact_correction') or '')
+    elif move == DEFER:
+        schedule_follow_up(settings, business, person, analysis, now_utc)
+    elif move in (HANDOFF, CALLBACK_REQUESTED):
+        from . import notify
+        notify.handoff(settings, business, person, analysis, text)
 
 
 def record_payment(business_id: str, person_id: str, source: str, *, settings=None, db=None) -> None:

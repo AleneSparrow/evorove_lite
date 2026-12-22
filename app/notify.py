@@ -1,5 +1,6 @@
 """Owner notifications; errors never include provider URLs or exception text."""
 import os
+import re
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -10,6 +11,24 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from .db import connect, now
+
+PHONE_RE = re.compile(r'(?:\+?1[\s.\-]?)?\(?\d{3}\)?[\s.\-]?\d{3}[\s.\-]?\d{4}\b')
+TIME_RE = re.compile(r'\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b', re.I)
+DEADLINE_RE = re.compile(r'\b(?:by|before|no later than)\s+(?:the\s+)?\w+(?:\s+\d{1,2}(?:st|nd|rd|th)?)?', re.I)
+ATTACHMENT_RE = re.compile(r'\battach(?:ed|ment)\b', re.I)
+
+
+def extract_summary(text):
+    """Phone, time, deadline and attachment mention -- read by regex, never
+    guessed -- so a handoff task never asks the owner to re-read the whole
+    email to find what the customer actually gave."""
+    text = text or ''
+    phone = PHONE_RE.search(text)
+    time_ = TIME_RE.search(text)
+    deadline = DEADLINE_RE.search(text)
+    return {'phone': phone.group(0) if phone else '', 'time': time_.group(0) if time_ else '',
+            'deadline': deadline.group(0).strip() if deadline else '',
+            'has_attachment': bool(ATTACHMENT_RE.search(text))}
 
 
 def failure_alert(settings, business_id, kind, error_type):
@@ -169,3 +188,52 @@ def chat_reply_failed(settings, business, person, *, send=None):
     url = settings.base_url.rstrip('/') + '/app?person=' + person['id']
     body = 'A chat reply failed. We will continue by email.\nOpen the card: ' + url + '\n'
     return (send or system_email)(settings, row[0], 'Chat could not reply', body)
+
+
+def handoff(settings, business, person, analysis, text, *, send=None):
+    """A reply the agent will not answer on its own: a short summary -- what
+    the customer asked, and the phone/time/deadline/attachment it could read
+    out of their own words -- goes to the owner. Always logged, even when
+    there is no owner mailbox yet to send it to."""
+    from .people_card import shown_email
+    summary = extract_summary(text)
+    detail = ' | '.join(part for part in (
+        'ask: ' + ((analysis or {}).get('question') or (analysis or {}).get('objection') or '')[:160],
+        'phone: ' + summary['phone'] if summary['phone'] else '',
+        'time: ' + summary['time'] if summary['time'] else '',
+        'deadline: ' + summary['deadline'] if summary['deadline'] else '',
+        'attachment mentioned' if summary['has_attachment'] else '',
+    ) if part)[:500]
+    with connect(settings.db_path) as db:
+        db.execute('INSERT INTO log(business_id,person_id,event,detail,created_at) VALUES (?,?,?,?,?)',
+                   (business['id'], person['id'], 'handoff_needed', detail, now()))
+        row = db.execute("SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at LIMIT 1",
+                         (business['id'],)).fetchone()
+    if not row:
+        return False
+    who = (person.get('name') or '').strip() or shown_email(person.get('email')) or 'A contact'
+    url = settings.base_url.rstrip('/') + '/app?person=' + person['id']
+    lines = ['Needs a person: ' + who, 'Card: ' + url]
+    if summary['phone']:
+        lines.append('Phone: ' + summary['phone'])
+    if summary['time']:
+        lines.append('Time: ' + summary['time'])
+    if summary['deadline']:
+        lines.append('Deadline: ' + summary['deadline'])
+    if summary['has_attachment']:
+        lines.append('They mention an attachment.')
+    body = '\n'.join(lines) + '\n'
+    return (send or system_email)(settings, row[0], 'Needs a person', body)
+
+
+def deliverability_notice(settings, business, text, *, send=None):
+    """A mail filter told us (not the lead) that a letter looked like spam.
+    This is reputation risk for the owner's own domain, not a lost lead."""
+    with connect(settings.db_path) as db:
+        row = db.execute("SELECT email FROM users WHERE business_id=? AND role='owner' ORDER BY created_at LIMIT 1",
+                         (business['id'],)).fetchone()
+    if not row:
+        return False
+    body = ('A mail filter flagged one of your emails. This can affect delivery to other '
+            'recipients too -- it is worth checking your sending reputation.\n')
+    return (send or system_email)(settings, row[0], 'A filter flagged your email', body)
