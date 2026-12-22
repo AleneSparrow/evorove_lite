@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Evorove Settings</title><script src="./support.js"></script></head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0;background:#070604}
+*{box-sizing:border-box}
+.app{position:relative;min-height:100vh;overflow:hidden;background:#070604;color:#f3ead7;font-family:Inter,system-ui,sans-serif}
+.bg{position:absolute;inset:0;pointer-events:none;z-index:0}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(243,234,215,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(243,234,215,.035) 1px,transparent 1px);background-size:48px 48px;-webkit-mask-image:radial-gradient(ellipse at 60% 30%,#000 20%,transparent 75%);mask-image:radial-gradient(ellipse at 60% 30%,#000 20%,transparent 75%)}
+.glow{position:absolute;border-radius:50%;filter:blur(120px)}
+.gw1{width:620px;height:620px;left:35%;top:-320px;background:rgba(255,77,26,.13);animation:m1 50s ease-in-out infinite alternate}
+.gw2{width:520px;height:520px;right:-200px;bottom:-200px;background:rgba(243,234,215,.06);animation:m2 60s ease-in-out infinite alternate}
+@keyframes m1{to{transform:translate(-380px,260px)}}
+@keyframes m2{to{transform:translate(-420px,-300px)}}
+@media (prefers-reduced-motion:reduce){.glow{animation:none}}
+.shell{position:relative;z-index:1;display:flex;flex-wrap:wrap;min-height:100vh}
+.side{flex:1 1 232px;max-width:248px;padding:24px 16px;border-right:0;background:rgba(15,14,12,.85);display:flex;flex-direction:column;gap:26px}
+.logo{display:flex;align-items:center;gap:10px;padding:0 12px;font-family:'Barlow Condensed',sans-serif;font-weight:600;font-size:24px;letter-spacing:.18em}
+.dot{width:10px;height:10px;border-radius:50%;background:#ff4d1a;box-shadow:0 0 12px rgba(255,77,26,.7)}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;color:#958f83;text-decoration:none;font-size:14px;font-weight:500;border-left:2px solid transparent}
+.nav a:hover{background:#181613;color:#f3ead7}
+.nav a.on{background:#181613;color:#f3ead7;border-left-color:#f3ead7}
+.unread{margin-left:auto;background:#ff4d1a;color:#070604;font-size:11px;font-weight:700;border-radius:999px;padding:1px 7px}
+.lab{font-size:11px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:#958f83}
+.card{background:linear-gradient(180deg,#151410,#0f0e0c);border:0;border-radius:10px;box-shadow:inset 0 1px 0 rgba(243,234,215,.05),0 10px 30px rgba(0,0,0,.35)}
+.btn{height:40px;padding:0 16px;border-radius:8px;border:1px solid transparent;background:#211f1b;color:#f3ead7;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#2a2722}
+.btn.pri{background:#f3ead7;border-color:#f3ead7;color:#070604}
+.btn.pri:hover{background:#fff}
+a:focus-visible,button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #f3ead7;outline-offset:2px}
+.main{flex:999 1 560px;min-width:0;padding:28px 40px 56px;display:flex;flex-direction:column;gap:24px}
+h1{margin:0;font-family:'Barlow Condensed',sans-serif;font-weight:600;font-size:40px;letter-spacing:.04em;text-transform:uppercase;line-height:1}
+.mut{color:#958f83}
+.me{width:40px;height:40px;border-radius:50%;border:1px solid #33302b;background:#181613;color:#f3ead7;font:inherit;font-weight:700;font-size:14px;cursor:pointer}
+.me:hover{border-color:#958f83}
+.menu{position:absolute;right:40px;top:76px;width:300px;z-index:5;padding:8px;background:#181613;border:1px solid #3a3731;border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.7);display:flex;flex-direction:column}
+.menu a,.menu button.mi{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:8px;color:#f3ead7;text-decoration:none;font:inherit;font-size:14px;background:transparent;border:0;cursor:pointer;text-align:left}
+.menu a:hover,.menu button.mi:hover{background:#201e1a}
+
+.sub a{display:block;padding:9px 12px;border-radius:8px;color:#958f83;text-decoration:none;font-size:14px;border-left:2px solid transparent}
+.sub a:hover{background:#181613;color:#f3ead7}
+.sub a.on{color:#f3ead7;border-left-color:#f3ead7;background:#181613}
+.sec{padding:24px;display:flex;flex-direction:column;gap:18px}
+.sh{display:flex;align-items:baseline;gap:12px;padding-bottom:4px}
+.sh h2{margin:0;font-family:'Barlow Condensed',sans-serif;font-weight:600;font-size:24px;letter-spacing:.06em;text-transform:uppercase}
+.sh p{margin:0;font-size:13px;color:#958f83}
+.fld{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:600}
+.inp{height:42px;background:#1c1a16;border:1px solid transparent;border-radius:8px;padding:0 12px;color:#f3ead7;font:inherit;font-weight:400;font-size:14px;width:100%}
+.inp:hover{background:#211f1b}.inp:focus{border-color:#958f83}
+.hint{font-weight:400;font-size:12px;color:#958f83}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.k{display:inline-flex;align-items:center;gap:6px;border:0;background:#2a2722;border-radius:999px;padding:4px 6px 4px 12px;font-size:13px;font-weight:500}
+.k button{width:20px;height:20px;border:0;border-radius:50%;background:transparent;color:#958f83;cursor:pointer}
+.k button:hover{background:#282622;color:#f3ead7}
+.seg{display:inline-flex;border:0;background:#1c1a16;padding:3px;gap:2px;border-radius:8px;overflow:hidden;align-self:flex-start}
+.seg button{height:36px;padding:0 20px;border:0;border-radius:6px;background:transparent;color:#958f83;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button.on{background:#f3ead7;color:#070604}
+.blk{display:flex;flex-direction:column;gap:10px;padding:4px 0}
+.blkh{display:flex;align-items:center;gap:10px}
+.blkh b{font-size:15px}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;margin-left:auto}
+.sd{width:7px;height:7px;border-radius:50%}
+.prov{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.pv{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 8px;border:1px solid transparent;border-radius:10px;background:transparent;color:#f3ead7;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.pv:hover{background:#1c1a16}
+.pv.on{background:#211f1b}
+.lg{width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:26px;line-height:1}
+</style>
+</helmet>
+<div class="app">
+<div class="bg" aria-hidden="true"><div class="grid"></div><div class="glow gw1"></div><div class="glow gw2"></div></div>
+<div class="shell">
+<aside class="side">
+<div class="logo"><span class="dot"></span>EVOROVE</div>
+<nav class="nav" aria-label="Main">
+<a href="Main.dc.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="11" rx="1.5"/><rect x="17" y="4" width="4" height="7" rx="1.5"/></svg>CRM</a>
+<a href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.5 3.4-5.5 6.5-5.5s5.7 2 6.5 5.5"/></svg>Contacts</a>
+<a href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Conversations<span class="unread">8</span></a>
+<a href="Settings.dc.html"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>Settings</a>
+<a href="#"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/></svg>Plans &amp; billing</a>
+</nav>
+<div style="margin-top:auto;display:flex;flex-direction:column;gap:14px">
+<div class="card" style="padding:14px;display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;align-items:center;gap:8px"><span class="dot" style="width:8px;height:8px"></span><span style="font-size:13px;font-weight:600">Agent is working</span>
+<button type="button" aria-label="Turn agent off" style="margin-left:auto;width:40px;height:22px;border-radius:999px;border:0;background:#f3ead7;position:relative;cursor:pointer"><span style="position:absolute;right:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#070604"></span></button></div>
+<span class="mut" style="font-size:12px">12 emails sent today</span>
+</div>
+
+</div>
+</aside>
+
+<main class="main" style="position:relative">
+<div style="display:flex;align-items:flex-start;gap:12px">
+<div style="display:flex;flex-direction:column;gap:6px;margin-right:auto"><h1>Account</h1><span class="mut" style="font-size:13px">Your profile, sign-in, security and privacy.</span></div>
+<a href="Account.dc.html" class="me" aria-label="Account" aria-current="page" style="display:flex;align-items:center;justify-content:center;text-decoration:none;border-color:#f3ead7">A</a>
+</div>
+
+
+<div style="display:flex;flex-direction:column;gap:20px;max-width:760px">
+<section class="sec card">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:16px">
+<span style="width:64px;height:64px;border-radius:50%;background:#282622;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:24px">A</span>
+<div style="display:flex;flex-direction:column;gap:6px"><span style="display:flex;align-items:center;gap:8px;font-size:18px;font-weight:700">Alena <span title="Pro plan" style="display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;letter-spacing:.08em;color:#070604;background:#f3ead7;border-radius:999px;padding:1px 7px"><svg width="9" height="9" viewBox="0 0 24 24" fill="#070604" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.7-5.2 4.6 1.5 6.8L12 17l-6.1 3.4 1.5-6.8L2.2 9l6.9-.7z"/></svg>PRO</span></span><button type="button" class="btn" style="height:30px;padding:0 12px;font-size:13px;align-self:flex-start">Change photo</button></div>
+<button type="button" class="btn" style="margin-left:auto">Manage plan</button>
+<button type="button" class="btn">Log out</button>
+</div>
+<div class="two"><label class="fld">Your name<input class="inp" value="Alena Vorobei"></label><label class="fld">Time zone<span class="inp" style="display:flex;align-items:center;justify-content:space-between">Asia/Saigon (UTC+7)<span class="mut">▾</span></span></label></div>
+</section>
+<section class="sec card">
+<div class="sh"><h2>Sign-in</h2><p>The email you use to log in to Evorove.</p></div>
+<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:8px;background:#1c1a16"><div style="display:flex;flex-direction:column"><span style="font-size:14px;font-weight:600">alene.ketler@gmail.com</span><span class="hint">Main email</span></div><button type="button" class="btn" style="margin-left:auto;height:34px">Change</button></div>
+<button type="button" class="btn" style="align-self:flex-start">Add another email</button>
+<div style="height:1px;background:#211f1b"></div>
+<div style="display:flex;align-items:center;gap:12px"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Password</span><span class="hint">Changed 2 months ago</span></div><button type="button" class="btn" style="margin-left:auto;height:34px">Change password</button></div>
+</section>
+<section class="sec card">
+<div class="sh"><h2>Two-step sign-in</h2><p>We text a code to your phone when you log in from a new device.</p></div>
+<div class="two" style="align-items:end"><label class="fld">Phone number<input class="inp" placeholder="+84 90 000 0000"></label><button type="button" class="btn pri" style="justify-self:start">Send code</button></div>
+<span class="hint">Off until you confirm your phone.</span>
+</section>
+<section class="sec card">
+<div class="sh"><h2>Privacy</h2><p>Your data and what we send you.</p></div>
+<div style="display:flex;align-items:center;gap:12px"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Product news by email</span><span class="hint">New features and tips, about once a month</span></div><button type="button" aria-label="Product news on" style="margin-left:auto;width:40px;height:22px;border-radius:999px;border:0;background:#f3ead7;position:relative;cursor:pointer"><span style="position:absolute;right:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#070604"></span></button></div>
+<div style="height:1px;background:#211f1b"></div>
+<div style="display:flex;align-items:center;gap:12px"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Download my data</span><span class="hint">Contacts, conversations and settings in one file</span></div><button type="button" class="btn" style="margin-left:auto;height:34px">Download</button></div>
+<div style="height:1px;background:#211f1b"></div>
+<div style="display:flex;align-items:center;gap:12px"><div style="display:flex;flex-direction:column;gap:2px"><span style="font-size:14px;font-weight:600">Delete account</span><span class="hint">Removes your account and all data. This can’t be undone.</span></div><button type="button" class="btn" style="margin-left:auto;height:34px;color:#ff4d1a">Delete account</button></div>
+</section>
+</div>
+</main>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1450}}'>
+class Component extends DCLogic { renderVals(){ return {}; } }
+</script>
+</body>
+</html>
