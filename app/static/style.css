@@ -504,6 +504,22 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 .csv-import summary{font-weight:600;color:var(--muted);cursor:pointer}
 .csv-import form{margin-top:10px}
 
+/* Step 5: "Your materials" -- upload/link, extracted facts, missing facts */
+.materials-section{margin:28px 0}
+.materials-form{margin:12px 0}
+.materials-form-row{display:flex;gap:12px;align-items:center;margin-top:6px}
+.materials-form-row input{flex:1;margin:0}
+.materials-list,.facts-list,.missing-facts{margin:18px 0}
+.materials-list ul,.missing-facts ul{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.materials-list li,.missing-facts li{display:flex;gap:10px;align-items:baseline;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)}
+.material-status{color:var(--muted);font-size:0.9em;white-space:nowrap}
+.material-status-ok{color:var(--text)}
+.material-status-failed{color:#ff4d1a}
+.fact-row{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.fact-row .fact-category{flex:0 0 200px;color:var(--muted);font-size:0.9em}
+.fact-row form{display:flex;gap:8px;align-items:center;margin:0}
+.fact-row input[type="text"]{margin:0;min-width:260px}
+
 /* Step 2: full-screen per-stage CRM table and the Contacts table */
 .table-overlay{max-width:1200px;margin:0 auto}
 .table-overlay-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}

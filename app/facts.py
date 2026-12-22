@@ -3,6 +3,8 @@ extracted from them once by the model, and the "missing facts" log for a
 question a reply rule recognized but could not answer. The model runs here
 and nowhere else in this file's reach -- replies read company_facts only
 (see outreach.compose_reply / reply_templates.answer_question)."""
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 from uuid import uuid4
 
@@ -40,6 +42,25 @@ FACTS_SCHEMA = {
             'question': {'type': 'string'},
             'answer': {'type': 'string'},
         }}}}}
+
+
+def parse_multipart(content_type, body):
+    """Like contacts.multipart_fields, but keeps each part's raw bytes
+    (never force-decoded as text) plus its filename/content-type -- a
+    materials upload can be a PDF, a spreadsheet or an image, none of
+    which is valid UTF-8."""
+    message = BytesParser(policy=policy.default).parsebytes(
+        b'Content-Type: ' + content_type.encode() + b'\r\nMIME-Version: 1.0\r\n\r\n' + body)
+    if not message.is_multipart():
+        raise HTTPException(400, 'Invalid upload form')
+    fields = {}
+    for part in message.iter_parts():
+        key = part.get_param('name', header='content-disposition')
+        if not key or key in fields:
+            raise HTTPException(400, 'Invalid upload fields')
+        fields[key] = {'filename': part.get_filename(), 'content_type': part.get_content_type(),
+                       'data': part.get_payload(decode=True) or b''}
+    return fields
 
 
 def materials_dir(settings):

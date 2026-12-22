@@ -3,7 +3,7 @@ import logging
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.exception_handlers import http_exception_handler
@@ -14,7 +14,7 @@ from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, social, widget
+from . import auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, facts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -166,8 +166,12 @@ def create_app(settings=None, *, scheduler_enabled=True):
                 raise HTTPException(413, 'Form is too large')
         fields = contacts.multipart_fields(content_type, bytes(body)) if multipart else {
             key: values[0] for key, values in parse_qs(body.decode(), keep_blank_values=True).items()}
+        _verify_csrf_and_origin(request, fields.get("csrf", ""))
+        return fields
+
+    def _verify_csrf_and_origin(request, csrf_token):
         try:
-            nonce = URLSafeTimedSerializer(request.app.state.settings.secret, salt="csrf").loads(fields.get("csrf", ""), max_age=3600)
+            nonce = URLSafeTimedSerializer(request.app.state.settings.secret, salt="csrf").loads(csrf_token, max_age=3600)
             if not secrets.compare_digest(nonce, request.cookies.get("csrf", "")):
                 raise BadSignature("CSRF")
         except BadSignature:
@@ -175,7 +179,26 @@ def create_app(settings=None, *, scheduler_enabled=True):
         origin = request.headers.get("origin")
         if origin == "null" or (origin and origin.rstrip("/") not in allowed_origins(request.app.state.settings)):
             raise HTTPException(403, "Invalid origin")
-        return fields
+
+    async def materials_form(request):
+        # A materials upload can be a PDF, spreadsheet or image: handled by
+        # facts.parse_multipart, which keeps every part's raw bytes instead
+        # of force-decoding as text.
+        content_type = request.headers.get('content-type', '')
+        if content_type.split(';')[0] != 'multipart/form-data':
+            raise HTTPException(415, 'Use a file upload form')
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > facts.MAX_SIZE + 65536:
+                raise HTTPException(413, 'File is too large')
+        parts = facts.parse_multipart(content_type, bytes(body))
+        try:
+            csrf_token = parts.get('csrf', {}).get('data', b'').decode()
+        except UnicodeDecodeError:
+            csrf_token = ''
+        _verify_csrf_and_origin(request, csrf_token)
+        return parts
 
     @app.get("/favicon.ico")
     def favicon():
@@ -646,7 +669,10 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       platform_ai=keys.uses_platform(s, bid),
                       replace_key=request.query_params.get('replace') == '1',
                       key_status=request.query_params.get('key'),
-                      widget_snippet=widget.snippet(s, key))
+                      widget_snippet=widget.snippet(s, key),
+                      materials=facts.list_materials(s, bid), company_facts=facts.list_facts(s, bid),
+                      fact_categories=facts.CATEGORIES, missing_facts=facts.list_missing(s, bid),
+                      material_error=request.query_params.get('material_error'))
 
     @app.get('/app/settings/naics/tree')
     def naics_tree(request: Request):
@@ -857,6 +883,48 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         await run_in_threadpool(business_setup.disconnect_other, s, user['business_id'])
         return RedirectResponse('/app/settings?mailbox=disconnected#your-mailbox', status_code=303)
+
+    @app.post('/app/settings/materials/upload')
+    async def materials_upload_route(request: Request):
+        parts = await materials_form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        upload = parts.get('file') or {}
+        material_id, error = facts.add_file(s, bid, upload.get('filename') or '',
+                                            upload.get('content_type') or '', upload.get('data') or b'')
+        if error:
+            return RedirectResponse('/app/settings?material_error=' + quote(error) + '#your-materials', status_code=303)
+        await run_in_threadpool(facts.extract, s, bid, material_id)
+        return RedirectResponse('/app/settings?material=added#your-materials', status_code=303)
+
+    @app.post('/app/settings/materials/link')
+    async def materials_link_route(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        material_id, error = facts.add_link(s, bid, fields.get('url', ''))
+        if error:
+            return RedirectResponse('/app/settings?material_error=' + quote(error) + '#your-materials', status_code=303)
+        await run_in_threadpool(facts.extract, s, bid, material_id)
+        return RedirectResponse('/app/settings?material=added#your-materials', status_code=303)
+
+    @app.post('/app/settings/facts/{fact_id}/update')
+    async def fact_update_route(request: Request, fact_id: str):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        facts.update_fact(s, user['business_id'], fact_id, fields.get('answer', ''))
+        return RedirectResponse('/app/settings#your-materials', status_code=303)
+
+    @app.post('/app/settings/facts/{fact_id}/delete')
+    async def fact_delete_route(request: Request, fact_id: str):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        facts.delete_fact(s, user['business_id'], fact_id)
+        return RedirectResponse('/app/settings#your-materials', status_code=303)
 
     @app.post('/app/settings/welcome-draft')
     async def welcome_draft(request: Request):
