@@ -519,6 +519,12 @@ body.error-page main{flex:1;display:flex;align-items:center;width:100%}
 .fact-row .fact-category{flex:0 0 200px;color:var(--muted);font-size:0.9em}
 .fact-row form{display:flex;gap:8px;align-items:center;margin:0}
 .fact-row input[type="text"]{margin:0;min-width:260px}
+@media(max-width:600px){
+  .fact-row{flex-wrap:wrap}
+  .fact-row .fact-category{flex-basis:100%}
+  .fact-row input[type="text"]{min-width:0;flex:1}
+  .materials-form-row{flex-wrap:wrap}
+}
 
 /* Step 2: full-screen per-stage CRM table and the Contacts table */
 .table-overlay{max-width:1200px;margin:0 auto}

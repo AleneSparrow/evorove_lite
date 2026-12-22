@@ -104,6 +104,7 @@ def seed(settings):
         bid = db.execute('SELECT business_id FROM users WHERE id=?', (owner_id,)).fetchone()[0]
         db.execute(
             "UPDATE businesses SET plan='pro', subscription_status='active', niche='561720', "
+            "search_keywords='[\"janitorial services\", \"office cleaning\", \"commercial cleaning\"]', "
             "postal_address='100 Main Street, Austin, TX 78701', sender_name='Alena', "
             "company_phone='555-0100', company_email=?, company_website='https://northwindstudio.example', "
             "service_area='Within 30 miles of Austin, TX.', "
