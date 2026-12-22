@@ -218,7 +218,7 @@ def handoff(settings, business, person, analysis, text, *, send=None):
     from .people_card import shown_email
     summary = extract_summary(text)
     detail = ' | '.join(part for part in (
-        'ask: ' + ((analysis or {}).get('question') or (analysis or {}).get('objection') or '')[:160],
+        'ask: ' + (text or '')[:160].strip(),
         'phone: ' + summary['phone'] if summary['phone'] else '',
         'time: ' + summary['time'] if summary['time'] else '',
         'deadline: ' + summary['deadline'] if summary['deadline'] else '',

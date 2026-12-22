@@ -317,17 +317,20 @@ def test_a_reply_continues_the_same_person_and_is_answered_once(settings):
     first = smtp.sent[0]['Message-ID']
     reply = inbound('We do call people back late. What would you change?', in_reply_to=first)
 
-    llm = stub_llm(analysis={'problem': 'late callbacks'})
+    llm = stub_llm()
     assert outreach.poll_replies('biz-1', settings=settings, send=smtp,
                                  fetch=fake_imap([reply]), llm=llm, now_utc=DAYTIME) == 1
     assert len(people(settings)) == 1  # no duplicate person
     stored = messages(settings, person['id'])
     assert [row['direction'] for row in stored] == ['out', 'in', 'out']
-    assert stored[2]['move'] == outreach.ASK_DISCOVERY
+    assert stored[2]['move'] == outreach.ANSWER_QUESTION  # "What would you change?" is a direct question
     assert stored[2]['in_reply_to'] == reply['message_id']
     assert smtp.sent[1]['In-Reply-To'] == reply['message_id']
     assert smtp.sent[1]['Subject'].startswith('Re: ')
-    assert llm.calls == ['contact_extract', 'sales_analysis', 'sales_reply']
+    # No fact backs this question's template, so it falls back to the model --
+    # but there is no more separate analysis call: rules classify, the model
+    # only ever writes the one reply.
+    assert llm.calls == ['contact_extract', 'sales_reply_fallback']
     assert '/c/' not in smtp.bodies[0]
     assert 'Prefer to reply in chat:' not in smtp.bodies[1]
 
@@ -434,15 +437,17 @@ def test_a_spam_complaint_stops_contact_and_notifies_the_owner(settings):
     assert any(event == 'handoff_needed' for event, _ in log_events(settings))
 
 
-def test_hostility_the_model_spots_also_stops_contact(settings):
+def test_hostile_chat_text_also_ends_the_conversation(settings):
+    # next_reply (the chat widget's path) has no mailbox screening of its own
+    # ahead of it the way handle_reply's inbox poll does -- classify_and_decide's
+    # own stop check is the only thing standing between hostile chat text and
+    # an ordinary sales reply.
     make_business(settings)
-    make_person(settings)
-    smtp = FakeSmtp()
-    outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
-    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('Who gave you this?')]),
-                          llm=stub_llm(analysis={'hostile': True}))
-    assert people(settings)[0]['stage'] == 'lost'
-    assert ('outreach_stopped', 'hostile_reply') in log_events(settings)
+    person = make_person(settings)
+    move, body = outreach.next_reply(
+        {'id': 'biz-1'}, person, {'body': 'You are rude scammers.', 'channel': 'chat'}, settings=settings)
+    assert move == outreach.END_CONTACT
+    assert outreach.SAFE_FALLBACK[outreach.END_CONTACT] in body
 
 
 def test_quoted_history_is_not_read_as_a_new_message(settings):
@@ -460,10 +465,8 @@ def test_the_offer_hands_over_the_owners_words_and_link(settings):
         db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at)"
                    " VALUES (?,?,'out','s','b','confirm_need','2026-11-03T12:00:00+00:00')",
                    (str(uuid4()), person['id']))
-    llm = stub_llm(analysis={'problem': 'late callbacks', 'desired_outcome': 'same-day callbacks', 'ready': True},
-                   body='Here is what I can put in front of you.')
-    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('Send me the details.')]),
-                          llm=llm, now_utc=DAYTIME)
+    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap(
+        [inbound('Sounds great — send me the details.')]), llm=stub_llm(), now_utc=DAYTIME)
 
     letter = smtp.bodies[-1]
     assert 'Two boards and a weekly review.' in letter
@@ -481,15 +484,13 @@ def test_a_second_ready_reply_never_repeats_the_offer_link(settings):
         db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at)"
                    " VALUES (?,?,'out','s','b','confirm_need','2026-11-03T12:00:00+00:00')",
                    (str(uuid4()), person['id']))
-    ready = {'problem': 'late callbacks', 'desired_outcome': 'same-day callbacks', 'ready': True}
-    llm = stub_llm(analysis=ready, body='Here is what I can put in front of you.')
     outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap(
-        [inbound('Send me the details.', uid=11)], uidvalidity=1), llm=llm, now_utc=DAYTIME)
+        [inbound('Sounds great — send me the details.', uid=11)], uidvalidity=1), llm=stub_llm(), now_utc=DAYTIME)
     assert messages(settings, person['id'])[-1]['move'] == outreach.OFFER
 
     # They say "ready" again -- no second link, and the move is never OFFER again.
     outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap(
-        [inbound('Sounds great, I am ready to go.', uid=12)], uidvalidity=1), llm=llm, now_utc=DAYTIME)
+        [inbound('Sounds great, I am ready to go.', uid=12)], uidvalidity=1), llm=stub_llm(), now_utc=DAYTIME)
     stored = messages(settings, person['id'])
     assert [row['move'] for row in stored if row['direction'] == 'out'].count(outreach.OFFER) == 1
     assert 'pay.example.com' not in smtp.bodies[-1]
@@ -505,16 +506,12 @@ def test_an_objection_after_the_offer_is_still_answered(settings):
         db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at)"
                    " VALUES (?,?,'out','s','b','confirm_need','2026-11-03T12:00:00+00:00')",
                    (str(uuid4()), person['id']))
-    ready = {'problem': 'late callbacks', 'desired_outcome': 'same-day callbacks', 'ready': True}
     outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap(
-        [inbound('Send me the details.', uid=11)], uidvalidity=1),
-        llm=stub_llm(analysis=ready, body='Here is what I can put in front of you.'), now_utc=DAYTIME)
+        [inbound('Sounds great — send me the details.', uid=11)], uidvalidity=1), llm=stub_llm(), now_utc=DAYTIME)
     assert messages(settings, person['id'])[-1]['move'] == outreach.OFFER
 
-    objecting = {'objection': 'too expensive', 'objection_cause': 'affordability'}
     outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap(
-        [inbound('That is more than I expected to pay.', uid=12)], uidvalidity=1),
-        llm=stub_llm(analysis=objecting), now_utc=DAYTIME)
+        [inbound("That's too expensive.", uid=12)], uidvalidity=1), llm=stub_llm(), now_utc=DAYTIME)
     stored = messages(settings, person['id'])
     assert stored[-1]['move'] == outreach.ANSWER_OBJECTION
     assert [row['move'] for row in stored].count(outreach.OFFER) == 1
@@ -525,11 +522,14 @@ def test_a_model_that_invents_a_claim_is_replaced_by_the_safe_wording(settings):
     make_person(settings)
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
-    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('Tell me more.')]),
+    # No price_rule and no '$' in offer_text: the template has no figure, so
+    # compose_reply falls back to the model -- whose invented claim still has
+    # to pass validate() like anything else it writes.
+    outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('How much does it cost?')]),
                           llm=stub_llm(body='We guarantee 40% fewer missed calls, free for a month.'), now_utc=DAYTIME)
     letter = smtp.bodies[-1]
     assert 'guarantee' not in letter and '40%' not in letter
-    assert outreach.SAFE_FALLBACK[outreach.ASK_DISCOVERY] in letter
+    assert outreach.SAFE_FALLBACK[outreach.ANSWER_QUESTION] in letter
 
 
 def test_an_unavailable_model_still_answers_safely(settings):
@@ -537,9 +537,10 @@ def test_an_unavailable_model_still_answers_safely(settings):
     make_person(settings)
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
-    assert outreach.poll_replies('biz-1', settings=settings, send=smtp, fetch=fake_imap([inbound('Tell me more.')]),
+    assert outreach.poll_replies('biz-1', settings=settings, send=smtp,
+                                 fetch=fake_imap([inbound('How much does it cost?')]),
                                  llm=stub_llm(error=RuntimeError('LLM is not installed')), now_utc=DAYTIME) == 1
-    assert outreach.SAFE_FALLBACK[outreach.ASK_DISCOVERY] in smtp.bodies[-1]
+    assert outreach.SAFE_FALLBACK[outreach.ANSWER_QUESTION] in smtp.bodies[-1]
 
 
 def test_a_question_for_a_human_gets_the_servers_own_wording(settings):
@@ -547,12 +548,12 @@ def test_a_question_for_a_human_gets_the_servers_own_wording(settings):
     make_person(settings)
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
-    llm = stub_llm(analysis={'requires_human': True}, body='Sure, I will sign your DPA right now.')
+    llm = stub_llm(body='Sure, I will sign your DPA right now.')
     outreach.poll_replies('biz-1', settings=settings, send=smtp,
-                          fetch=fake_imap([inbound('Send me your signed DPA.')]), llm=llm, now_utc=DAYTIME)
+                          fetch=fake_imap([inbound("I don't do business over email.")]), llm=llm, now_utc=DAYTIME)
     assert outreach.SAFE_FALLBACK[outreach.HANDOFF] in smtp.bodies[-1]
     assert 'sign your DPA' not in smtp.bodies[-1]
-    assert llm.calls == ['contact_extract', 'sales_analysis']  # a handoff is never phrased by the model
+    assert llm.calls == ['contact_extract']  # a handoff is never phrased by the model
 
 
 def test_a_reply_is_stored_even_when_a_guard_blocks_the_answer(settings):
@@ -680,13 +681,13 @@ def test_record_payment_is_the_only_way_to_done(settings):
     person = make_person(settings)
     smtp = FakeSmtp()
     outreach.send_first_letters('biz-1', settings=settings, send=smtp, now_utc=DAYTIME)
-    llm = stub_llm(analysis={'problem': 'p', 'desired_outcome': 'o', 'ready': True})
     with connect(settings.db_path) as db:
         db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at)"
                    " VALUES (?,?,'out','s','b','confirm_need','2026-11-03T12:00:00+00:00')",
                    (str(uuid4()), person['id']))
     outreach.poll_replies('biz-1', settings=settings, send=smtp,
-                          fetch=fake_imap([inbound('Send me the link.')]), llm=llm, now_utc=DAYTIME)
+                          fetch=fake_imap([inbound('Sounds great — send me the link.')]),
+                          llm=stub_llm(), now_utc=DAYTIME)
     # The offer went out and the link was handed over: that alone is not a payment.
     assert people(settings)[0]['stage'] == 'offer_made'
 
@@ -742,9 +743,9 @@ def test_the_offer_uses_billings_real_payment_link_for(settings):
         db.execute("INSERT INTO messages(id,person_id,direction,subject,body,move,created_at)"
                    " VALUES (?,?,'out','s','b','confirm_need','2026-11-03T12:00:00+00:00')",
                    (str(uuid4()), person['id']))
-    llm = stub_llm(analysis={'problem': 'p', 'desired_outcome': 'o', 'ready': True})
     outreach.poll_replies('biz-1', settings=settings, send=smtp,
-                          fetch=fake_imap([inbound('Send me the link.')]), llm=llm, now_utc=DAYTIME)
+                          fetch=fake_imap([inbound('Sounds great — send me the link.')]),
+                          llm=stub_llm(), now_utc=DAYTIME)
     letter = smtp.bodies[-1]
     # billing.payment_link_for carries custom_data so the webhook can close this exact card.
     assert billing.payment_link_for({'payment_link': 'https://pay.example.com/acme', 'id': 'biz-1'},

@@ -24,10 +24,18 @@ from email.message import EmailMessage
 from email.utils import formataddr, make_msgid, parseaddr
 from uuid import uuid4
 
-from . import billing, calendar, gmail, guards, outlook, people_card, pricing
+from . import billing, calendar, critical, gmail, guards, outlook, people_card, pricing
 from . import llm as llm_api
+from . import reply_rules, reply_templates
 from .db import ROOT, connect, now
 from .keys import available
+from .reply_rules import (  # noqa: F401 -- re-exported: existing code/tests use outreach.<NAME>
+    ANALYSIS_FIELDS, ANSWER_OBJECTION, ANSWER_QUESTION, ASK_DISCOVERY, BOOK_MEETING, CALLBACK_REQUESTED,
+    CONFIRM_NEED, CONTACT_GONE, DEFER, DIAGNOSE_OBJECTION, END_CONTACT, FACT_CORRECTION, GREET, HANDOFF,
+    HONESTY, MEETING_BOOKED, NURTURE, OFFER, PRESENT_VALUE, REFERRED, BOUNCE, DELIVERABILITY_NOTICE,
+    DOMAIN_OPT_OUT, HOSTILE, LEGAL_OR_SPAM_COMPLAINT, MAILBOX_STALE, OPT_OUT_ANYWHERE, OPT_OUT_LINE,
+    PROFANITY, TICKET_OR_RECEIPT, VERIFY_LINK, WANTS_MEETING, is_opt_out,
+    follow_up_due_at, format_follow_up_date, resolve_follow_up_date)
 
 ask = llm_api.ask
 from .settings import decrypt_password, load
@@ -78,56 +86,8 @@ NAME_WORD = re.compile(r"^[A-Z][a-z]*(?:['\-][A-Z]?[a-z]+)?$")
 
 QUOTE_START = re.compile(r'^(>|On .+wrote:\s*$|-{2,}\s*Original Message|From:\s|Sent from my )', re.IGNORECASE)
 AUTO_SUBJECT = re.compile(r'^(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|auto:)', re.IGNORECASE)
-OPT_OUT_LINE = frozenset({'no', 'no thanks', 'no thank you', 'nope', 'stop', 'unsubscribe', 'remove',
-                          'remove me', 'please remove me', 'not interested', 'no interest'})
-OPT_OUT_ANYWHERE = re.compile(
-    r'\b(unsubscribe|remove me|take me off|take us off|stop (emailing|contacting|writing|sending)|'
-    r'stop contacting our company|'
-    r"do not (email|contact)|don'?t (email|contact)|don'?t contact (anyone|us)\b|"
-    r'remove (us|our (whole )?company|everyone|all of us)\b|not interested)\b', re.IGNORECASE)
-# The subset of OPT_OUT_ANYWHERE that asks to stop writing to the whole domain,
-# not just this one address -- guards.stop_domain is only called for these.
-DOMAIN_OPT_OUT = re.compile(
-    r'remove (us|our (whole )?company|everyone|all of us)\b|take us off\b|'
-    r"don'?t contact (anyone|us)\b|stop contacting our company\b", re.IGNORECASE)
-HOSTILE = re.compile(r'\b(scam\w*|harass\w*|rude)\b', re.IGNORECASE)
-# A legal threat or a filed spam complaint: stop-listed and the owner is told,
-# but never argued with -- no reply goes out either way.
-LEGAL_OR_SPAM_COMPLAINT = re.compile(
-    r'\battorney\b|\blawyer\b|\bsue\b|\bftc\b|\bfcc\b|can-?spam|\bthis is spam\b|\breported\b', re.IGNORECASE)
-# Profanity, including the asterisked and symbol-censored spellings. Stop-listed,
-# never answered -- arguing with abuse is not a sales move.
-PROFANITY = re.compile(
-    r'f[\*#@%]+\s*(ck)?\s*off\b|\bfuck\w*\b|\bf\*\*+\b|\bshit\w*\b|\basshole\w*\b', re.IGNORECASE)
-# A mail SYSTEM telling us a letter never arrived -- never a reply from the lead,
-# and never counted as the lead saying no.
-BOUNCE = re.compile(
-    r'mailer-daemon|postmaster|mail delivery subsystem|undeliverable|'
-    r'delivery status notification|address not found', re.IGNORECASE)
-MAILBOX_STALE = re.compile(r'(?:this )?mailbox is no longer (?:being )?monitored', re.IGNORECASE)
-# A mail FILTER telling the owner a letter looked like spam -- reputation risk to
-# flag, never grounds to call the lead hostile (HOSTILE/LEGAL match "spam" too
-# loosely to tell the two apart on their own).
-DELIVERABILITY_NOTICE = re.compile(
-    r'flagged as spam by our filter|quarantined|message was blocked|blocked by (our|the) filter', re.IGNORECASE)
-TICKET_OR_RECEIPT = re.compile(
-    r'ticket #?\d+ has been created|a ticket has been created|^read receipt:|'
-    r'disposition-notification|your message was read\b', re.IGNORECASE)
-VERIFY_LINK = re.compile(r'complete (this |the )?verification to deliver|verify (your|the) sender', re.IGNORECASE)
-
-GREET, ASK_DISCOVERY, CONFIRM_NEED, PRESENT_VALUE = 'greet', 'ask_discovery', 'confirm_need', 'present_value'
-DIAGNOSE_OBJECTION, ANSWER_OBJECTION = 'diagnose_objection', 'answer_objection'
-OFFER, NURTURE, END_CONTACT, HANDOFF = 'offer', 'nurture', 'end_contact', 'handoff'
-BOOK_MEETING, MEETING_BOOKED = 'book_meeting', 'meeting_booked'
-ANSWER_QUESTION = 'answer_question'
-DEFER = 'defer'  # a concrete date to write back was agreed; nothing else is sent until then
-REFERRED = 'referred'  # this person pointed us at someone else; they are thanked and left alone
-CONTACT_GONE = 'contact_gone'  # left the company, passed away, a personal inbox, the wrong company
-HONESTY = 'honesty'  # "is this a bot", "who are you" -- one true sentence, no model
-FACT_CORRECTION = 'fact_correction'  # we got a fact wrong and they said so
-CALLBACK_REQUESTED = 'callback_requested'  # a phone number and a time to call it
-WANTS_MEETING = re.compile(
-    r'\b(meet(ing)?|call|schedule|book (a )?time|calendar|zoom|google meet)\b', re.I)
+# Move names, system/stop regexes, WANTS_MEETING and ANALYSIS_FIELDS now live in
+# reply_rules.py (the classifier's home) and are imported above.
 
 # A handoff's and a closing's exact wording are server-controlled, as in the old
 # validator: these moves are never phrased by the model.
@@ -158,9 +118,6 @@ FIXED_CONTACT_GONE_TEXT = {
     'personal_email': "Apologies — I've removed your address and won't contact you again.",
     'wrong_company': "Apologies for the mix-up — I'll correct our records and won't write again.",
 }
-
-HONESTY_SUBJECT = re.compile(r'\b(is this a bot|chatgpt|are you (a )?real|automated|ai assistant)\b', re.I)
-
 
 def sender_first_name(business):
     name = (business.get('sender_name') or business.get('name') or '').strip()
@@ -208,55 +165,8 @@ FIXED_REPLIES = {
     CALLBACK_REQUESTED: callback_confirmation,
 }
 
-# Tokens the analysis step may hand back for a vague "later" with no exact date,
-# resolved against the moment the reply is composed, in UTC calendar days.
-FOLLOW_UP_TOKENS = {
-    'next_week': timedelta(days=7), 'next_month': timedelta(days=30),
-    'next_quarter': timedelta(days=90), 'in_6_months': timedelta(days=182),
-}
-
-
-def resolve_follow_up_date(when, moment):
-    """A date() to write back on, or None when `when` names nothing usable.
-    An ISO date from the model wins; a handful of plain-English tokens cover
-    what it cannot resolve to a calendar date on its own."""
-    when = (when or '').strip()
-    if not when:
-        return None
-    try:
-        return datetime.fromisoformat(when).date()
-    except ValueError:
-        pass
-    if when == 'after_holidays':
-        year = moment.year if moment.month < 12 else moment.year + 1
-        candidate = datetime(year, 1, 2, tzinfo=timezone.utc)
-        if candidate <= moment:
-            candidate = datetime(year + 1, 1, 2, tzinfo=timezone.utc)
-        return candidate.date()
-    delta = FOLLOW_UP_TOKENS.get(when)
-    return (moment + delta).date() if delta else None
-
-
-def format_follow_up_date(local_date, moment):
-    """A weekday name inside the next week, else a plain month/day -- never a
-    bare ISO date in a sentence meant for a person."""
-    days_out = (local_date - moment.date()).days
-    if 0 <= days_out <= 6:
-        return local_date.strftime('%A')
-    return local_date.strftime('%B') + ' ' + str(local_date.day)
-
-
-def follow_up_due_at(when, person, moment):
-    """The UTC instant of 9am on the agreed date, in the recipient's own
-    timezone -- a reminder email never lands at 3am for someone else's reply."""
-    local_date = resolve_follow_up_date(when, moment)
-    if not local_date:
-        return None
-    from datetime import time as _time
-    from zoneinfo import ZoneInfo
-    zone = guards.recipient_zone(person.get('us_state'))
-    local_dt = datetime.combine(local_date, _time(9, 0), tzinfo=ZoneInfo(zone))
-    return local_dt.astimezone(timezone.utc)
+# resolve_follow_up_date/format_follow_up_date/follow_up_due_at now live in
+# reply_rules.py (dateutil-backed) and are imported above.
 
 CALENDAR_HOLD = 'Let me check my calendar and get back to you with a time.'
 BOTH_ASK = (
@@ -298,14 +208,8 @@ def meeting_confirmation(business, person, meeting):
         lines.append('I will reach you by ' + how + '.')
     return '\n'.join(lines)
 
-ANALYSIS_FIELDS = {'problem': '', 'desired_outcome': '', 'objection': '', 'objection_cause': '',
-                   'ready': False, 'hostile': False, 'requires_human': False, 'wants_meeting': False,
-                   'question': '', 'question_answerable': False, 'asks_price': False, 'asks_call': False,
-                   'follow_up_when': '', 'referral_name': '', 'referral_email': '',
-                   'contact_gone': '', 'honesty_question': '', 'fact_correction': ''}
-ANALYSIS_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': sorted(ANALYSIS_FIELDS), 'properties': {
-    name: {'type': 'boolean' if isinstance(default, bool) else 'string'}
-    for name, default in ANALYSIS_FIELDS.items()}}
+# ANALYSIS_FIELDS now lives in reply_rules.py and is imported above: a rule's
+# output, never a model's -- there is no more analysis schema to ask a model for.
 REPLY_SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['body'],
                 'properties': {'body': {'type': 'string'}}}
 
@@ -410,21 +314,30 @@ def analysis_from(payload):
 
 
 def decide(analysis, sent_moves, business):
-    """One governed move. Precedence is the old SalesPolicyEngine's, trimmed to
-    email: no booking, no callback, no owner-fact round trip.
+    """One governed move, chosen by rules alone. Precedence is the old
+    SalesPolicyEngine's, trimmed to email and narrowed by the owner: a
+    person is handed the message only when the client asked for one
+    directly (requires_human), a callback was requested with a phone and a
+    time (callback_ready), a situation on the owner's own CRITICAL_SITUATIONS
+    list matched (critical), or there is no calendar to book a call on
+    (asks_call with none connected -- an operational limit, not a judgment
+    that the question is unanswerable).
+
+    Everything else that used to fall back to a person -- a fact question
+    with nothing to answer it from, anything the rules did not recognize at
+    all -- stays ANSWER_QUESTION (or is handled upstream of decide() as an
+    unmatched letter): compose_reply resolves the actual wording, falling
+    back to a grounded, validated model reply exactly when the chosen
+    move's template has no fact to fill it with. decide() itself never
+    hands a message to a person for being merely unanswerable.
 
     The delicate and honesty cases (contact_gone, honesty_question,
-    fact_correction, a referral) come first and win outright: they are fixed,
-    model-free replies, never handed to a person, whatever else the message
-    also says. requires_human then takes every message that genuinely needs
-    one. Only after that does an explicit question in the message (anything
-    direct enough that the analysis step could name it) get answered before
-    objection handling or discovery start -- a direct "how much", "do you
-    serve Round Rock" or "let's call" is never met with the same discovery
-    question twice running. A concrete follow_up_when outranks an objection
-    too: "call me back after the holidays" names a timing objection as far as
-    the model is concerned, but giving an actual date to come back to is the
-    client telling us what to do with the timing, not something to argue with.
+    fact_correction, a referral) come first and win outright: fixed,
+    model-free replies, whatever else the message also says. A concrete
+    follow_up_when outranks an objection too: "call me back after the
+    holidays" names a timing objection as far as the rules are concerned,
+    but an actual date to come back to is the client telling us what to do
+    with the timing, not something to argue with.
     """
     if analysis.get('contact_gone'):
         return CONTACT_GONE
@@ -434,14 +347,14 @@ def decide(analysis, sent_moves, business):
         return FACT_CORRECTION
     if analysis.get('referral_email'):
         return REFERRED
-    if analysis['requires_human']:
+    if analysis.get('callback_ready'):
+        return CALLBACK_REQUESTED
+    if analysis.get('critical') or analysis.get('requires_human'):
         return HANDOFF
     if analysis.get('asks_call'):
         return BOOK_MEETING if calendar.connected(business) and BOOK_MEETING not in sent_moves else HANDOFF
     if analysis.get('question'):
-        if analysis.get('asks_price') and not price_answerable(business):
-            return HANDOFF  # a backstop regardless of question_answerable: never invent a price
-        return ANSWER_QUESTION if analysis.get('question_answerable') else HANDOFF
+        return ANSWER_QUESTION
     if analysis.get('follow_up_when'):
         return DEFER
     if analysis['objection']:
@@ -462,6 +375,37 @@ def decide(analysis, sent_moves, business):
     if PRESENT_VALUE not in sent_moves:
         return PRESENT_VALUE
     return NURTURE
+
+
+def classify_and_decide(settings, business, person, text, sent_moves):
+    """One inbound message, turned into an analysis and a move, by rules
+    alone -- no model call, here or inside decide(). A stop-worthy letter
+    (profanity, a legal threat, plain hostility, an opt-out typed into a
+    chat widget rather than caught by handle_reply's own mailbox screening)
+    still ends the conversation. A letter nothing recognized at all --
+    confidence 0, no rule matched -- skips decide() outright and is logged
+    as 'unmatched': ANSWER_QUESTION's template never has a fact for it
+    either, so compose_reply falls straight through to a grounded, validated
+    model reply rather than guessing at a discovery question that was
+    already answered by every earlier letter in the thread.
+
+    Once ASK_DISCOVERY has actually been sent, a plain reply with nothing
+    more specific in it (no question, no objection, no date) is itself
+    the answer to that question: its own words become `problem` so the
+    sales progression can move on to CONFIRM_NEED rather than asking the
+    same discovery question forever."""
+    if reply_rules.classify_stop(text):
+        return dict(ANALYSIS_FIELDS, hostile=True), END_CONTACT
+    analysis, confidence, rule = reply_rules.classify_content(text, business=business)
+    if settings and business.get('id') and person and person.get('id'):
+        log_event(settings, business['id'], person['id'], 'reply_rule', f'{rule}:{confidence}')
+    if rule == 'unmatched':
+        return analysis, ANSWER_QUESTION
+    discovery_done = ASK_DISCOVERY in sent_moves or CONFIRM_NEED in sent_moves
+    if not analysis['problem'] and discovery_done and rule in {'short_plain_text', 'positive_ack', 'ready_signal'}:
+        snippet = ' '.join((text or '').split())[:140]
+        analysis = dict(analysis, problem=snippet, desired_outcome=snippet)
+    return analysis, decide(analysis, sent_moves, business)
 
 
 def validate(text, move, allowed_facts):
@@ -505,18 +449,6 @@ def price_answerable(business):
     return pricing.load_rule(business) is not None or bool(re.search(r'[$€£]', business.get('offer_text') or ''))
 
 
-def analysis_facts(business):
-    """ALLOWED_FACTS plus a one-line note of the price rule's unit, so the
-    analysis step's `question_answerable` can tell a price question that is
-    genuinely answerable from one that is not -- without ever seeing the
-    computed numbers themselves, which only compose_reply produces."""
-    facts = allowed_facts(business)
-    rule = pricing.load_rule(business)
-    if rule:
-        facts = (facts + '\nWe price per ' + rule.get('unit', 'unit') + '.').strip()
-    return facts
-
-
 def price_facts_line(business, inbound):
     """Code computes the quote; this is the one line the model may quote
     verbatim. Never a number the message itself did not give the inputs for."""
@@ -527,8 +459,48 @@ def price_facts_line(business, inbound):
     return pricing.missing_facts(result, rule.get('unit', '') if rule else '')
 
 
+def move_rotation_index(settings, person_id, move):
+    """How many times this move has already gone out to this person -- the
+    next template variant for them, with no new column to track it."""
+    if not settings or not person_id:
+        return 0
+    with connect(settings.db_path) as db:
+        row = db.execute(
+            "SELECT count(*) AS n FROM messages WHERE person_id=? AND direction='out' AND move=?",
+            (person_id, move)).fetchone()
+    return row['n'] if row else 0
+
+
+def model_fallback_reply(business, person, inbound, analysis, move, facts, *, llm=None, settings=None, strict=False):
+    """The one place the model still writes a customer-facing sentence: a
+    letter the rules did not recognize, or a move whose template had no
+    company fact to fill it with. Grounded in `facts` only (the business's
+    own fields plus, for a price question, the already-computed quote line),
+    never a guess -- validate() is still the final boundary, same as before."""
+    text = ''
+    if llm is not None or available(settings or load(), business['id']):
+        try:
+            answer = (llm or llm_api.ask)(
+                prompt('reply_fallback.md'),
+                json.dumps({'ALLOWED_FACTS': facts, 'PROSPECT_NAME': usable_person_name(person.get('name')) or '',
+                            'SELLER': business.get('sender_name') or business.get('name') or '',
+                            'CUSTOMER_CONTENT': (inbound or '')[:TEXT_LIMIT]}, ensure_ascii=False),
+                schema=REPLY_SCHEMA, purpose='sales_reply_fallback', business_id=business['id'])
+            if isinstance(answer, dict):
+                text = str(answer.get('body') or '')
+        except Exception:
+            if strict:
+                raise
+            text = ''
+    ok, _ = validate(text, move, facts)
+    return text.strip() if ok else SAFE_FALLBACK.get(move, SAFE_FALLBACK[ASK_DISCOVERY])
+
+
 def compose_reply(business, person, inbound, analysis, move, *, llm=None, settings=None, google=None, now_utc=None, strict=False):
-    """Phrase the decided move, validate it, fall back when it does not pass."""
+    """Phrase the decided move. Rules and templates first, always -- the
+    model writes a word of this only when compose_reply itself decides
+    there is no company fact to answer from (see model_fallback_reply)."""
+    analysis = analysis or {}
     moment = now_utc or datetime.now(timezone.utc)
     if move in VERBATIM_MOVES:
         body = SAFE_FALLBACK[move]
@@ -537,29 +509,19 @@ def compose_reply(business, person, inbound, analysis, move, *, llm=None, settin
         # No model call at all: the delicate cases, honesty, a correction, or a
         # promised follow-up date are server-controlled wording, the same
         # discipline as a handoff or a close.
-        return _sign(business, FIXED_REPLIES[move](analysis or {}, business, person, moment))
-    facts = allowed_facts(business) if move in {PRESENT_VALUE, ANSWER_OBJECTION, OFFER, BOOK_MEETING, ANSWER_QUESTION} else ''
-    if move == ANSWER_QUESTION and (analysis or {}).get('asks_price'):
-        facts = (facts + '\n' + price_facts_line(business, inbound)).strip()
-    text = ''
-    if llm is not None or available(settings or load(), business['id']):
-        try:
-            answer = (llm or llm_api.ask)(
-                prompt('sales_reply.md'),
-                json.dumps({'APPROVED_MOVE': move, 'ALLOWED_FACTS': facts,
-                            'OBSERVED_PAIN': person['pain'], 'PROSPECT_NAME': usable_person_name(person['name']) or '',
-                            'SELLER': business['sender_name'] or business['name'],
-                            'ANALYSIS': analysis, 'CUSTOMER_CONTENT': inbound[:TEXT_LIMIT]},
-                           ensure_ascii=False),
-                schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
-            if isinstance(answer, dict):
-                text = str(answer.get('body') or '')
-        except Exception:
-            if strict:
-                raise
-            text = ''
-    ok, _ = validate(text, move, facts)
-    body = text.strip() if ok else SAFE_FALLBACK[move]
+        return _sign(business, FIXED_REPLIES[move](analysis, business, person, moment))
+    facts = allowed_facts(business)
+    price_line = ''
+    if move == ANSWER_QUESTION and analysis.get('asks_price'):
+        price_line = price_facts_line(business, inbound)
+        facts = (facts + '\n' + price_line).strip()
+    rotation = move_rotation_index(settings, (person or {}).get('id'), move)
+    body = reply_templates.render(move, analysis, business, person, rotation, price_line=price_line)
+    if body is None:
+        if settings and business.get('id') and person and person.get('id'):
+            log_event(settings, business['id'], person['id'], 'model_fallback', move)
+        body = model_fallback_reply(business, person, inbound, analysis, move, facts,
+                                     llm=llm, settings=settings, strict=strict)
     if move == OFFER:
         body = body + '\n\n' + business['offer_text'].strip() + '\n\n' + billing.payment_link_for(business, person['id'])
     body = _with_slots(body, move, business, person, settings, google, now_utc)
@@ -590,34 +552,10 @@ def _apply_slot_choice(body, count):
 
 
 def ask_booking_contact(business, person, inbound, *, llm=None, settings=None, strict=False):
-    """Ask for one way to reach them. No times and no links until any contact exists."""
-    settings = settings or load()
-    text = ''
-    instruction = (
-        'Ask for one way to reach them. An email, a phone number, WhatsApp, or Telegram is enough. '
-        'Do not require a name, and do not require an email if another contact will do. Do not offer times.')
-    if llm is not None or available(settings, business['id']):
-        try:
-            answer = (llm or llm_api.ask)(
-                prompt('sales_reply.md'),
-                json.dumps({'APPROVED_MOVE': ASK_DISCOVERY, 'ALLOWED_FACTS': '',
-                            'OBSERVED_PAIN': person.get('pain') or '', 'PROSPECT_NAME': person.get('name') or '',
-                            'SELLER': business.get('sender_name') or business.get('name') or '',
-                            'ANALYSIS': instruction,
-                            'CUSTOMER_CONTENT': (inbound or '')[:TEXT_LIMIT]}, ensure_ascii=False),
-                schema=REPLY_SCHEMA, purpose='sales_reply', business_id=business['id'])
-            if isinstance(answer, dict):
-                text = str(answer.get('body') or '')
-        except Exception:
-            if strict:
-                raise
-            text = ''
-    folded = text.lower()
-    covers = ('email' in folded and any(word in folded for word in ('whatsapp', 'telegram', 'phone', 'enough'))
-              and '/book/' not in text and 'http' not in folded)
-    if not covers:
-        text = BOTH_ASK
-    return _sign(business, text)
+    """Ask for one way to reach them. No times and no links until any contact
+    exists. Always the same server wording -- there is nothing here for a
+    model to decide: one honest ask, every time."""
+    return _sign(business, BOTH_ASK)
 
 
 def _with_slots(body, move, business, person, settings, google, now_utc):
@@ -1202,6 +1140,18 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
         fresh = db.execute('SELECT * FROM people WHERE id=?', (person['id'],)).fetchone()
         if fresh:
             person = dict(fresh)
+        # The last thing sent was ask_booking_contact's own fixed wording (the
+        # only reason it is ever sent) and the contact gap it was asking about
+        # is gone now -- whatever this reply says, it is time to offer slots,
+        # not to run it back through discovery.
+        if (calendar.connected(full) and BOOK_MEETING not in sent_moves and not booking_gap(settings, person)):
+            last_out = db.execute(
+                "SELECT body FROM messages WHERE person_id=? AND direction='out' ORDER BY created_at DESC,id DESC LIMIT 1",
+                (person['id'],)).fetchone()
+            if last_out and BOTH_ASK in (last_out['body'] or ''):
+                return BOOK_MEETING, compose_reply(
+                    full, person, text, dict(ANALYSIS_FIELDS, wants_meeting=True), BOOK_MEETING,
+                    llm=llm, settings=settings, google=google, now_utc=now_utc, strict=strict)
         choice = calendar.parse_choice(text)
         if choice and calendar.connected(full):
             gap = booking_gap(settings, person)
@@ -1225,25 +1175,7 @@ def next_reply(business, person, message_row, *, llm=None, settings=None, strict
                 return move, compose_reply(
                     full, person, text, analysis, move, llm=llm, settings=settings, google=google,
                     now_utc=now_utc, strict=strict)
-    analysis = dict(ANALYSIS_FIELDS)
-    if llm is not None or available(settings, business['id']):
-        try:
-            analysis = analysis_from((llm or llm_api.ask)(
-                prompt('sales_analysis.md'),
-                json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
-                            'THREAD_SUBJECT': subject, 'ALLOWED_FACTS': analysis_facts(full),
-                            'TODAY': (now_utc or datetime.now(timezone.utc)).date().isoformat()}, ensure_ascii=False),
-                schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
-        except Exception:
-            if strict:
-                raise
-    if not analysis['wants_meeting'] and WANTS_MEETING.search(text or ''):
-        analysis['wants_meeting'] = True
-    if analysis['hostile']:
-        return END_CONTACT, SAFE_FALLBACK[END_CONTACT]
-    move = decide(analysis, sent_moves, full)
-    if move == HANDOFF and wants_callback(text):
-        move = CALLBACK_REQUESTED
+    analysis, move = classify_and_decide(settings, full, person, text, sent_moves)
     if move == BOOK_MEETING:
         gap = booking_gap(settings, person)
         if gap:
@@ -1270,6 +1202,14 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
         sent_moves = {row[0] for row in db.execute(
             "SELECT move FROM messages WHERE person_id=? AND direction='out' AND move IS NOT NULL", (person['id'],))}
         full = calendar.load_business(db, business_id) or dict(business)
+        if (calendar.connected(full) and BOOK_MEETING not in sent_moves and not booking_gap(settings, person)):
+            last_out = db.execute(
+                "SELECT body FROM messages WHERE person_id=? AND direction='out' ORDER BY created_at DESC,id DESC LIMIT 1",
+                (person['id'],)).fetchone()
+            if last_out and BOTH_ASK in (last_out['body'] or ''):
+                return _send_reply(settings, full, person, in_reply_to, references, subject, text,
+                                   dict(ANALYSIS_FIELDS, wants_meeting=True), BOOK_MEETING, send, llm, now_utc,
+                                   google, thread_id)
         choice = calendar.parse_choice(text)
         if choice:
             gap = booking_gap(settings, person)
@@ -1295,25 +1235,10 @@ def attempt_reply(settings, business, person, *, in_reply_to, references, subjec
                 prepared = _sign(full, meeting_confirmation(full, person, booked)) if booked and not guest_email(person) else None
                 return _send_reply(settings, full, person, in_reply_to, references, subject, text,
                                    analysis, move, send, llm, now_utc, google, thread_id, prepared=prepared)
-    analysis = dict(ANALYSIS_FIELDS)
-    if llm is not None or available(settings, business_id):
-        try:
-            analysis = analysis_from((llm or llm_api.ask)(
-                prompt('sales_analysis.md'),
-                json.dumps({'CUSTOMER_CONTENT': text, 'OBSERVED_PAIN': person['pain'],
-                            'THREAD_SUBJECT': subject, 'ALLOWED_FACTS': analysis_facts(full),
-                            'TODAY': (now_utc or datetime.now(timezone.utc)).date().isoformat()}, ensure_ascii=False),
-                schema=ANALYSIS_SCHEMA, purpose='sales_analysis', business_id=business['id']))
-        except Exception:
-            pass  # an unreadable analysis keeps discovery going; it never invents readiness
-    if not analysis['wants_meeting'] and WANTS_MEETING.search(text or ''):
-        analysis['wants_meeting'] = True
-    if analysis['hostile']:
+    analysis, move = classify_and_decide(settings, full, person, text, sent_moves)
+    if move == END_CONTACT:
         stop_contact(settings, business_id, person, 'hostile_reply')
         return True  # the thread is closed; there is nothing left to retry
-    move = decide(analysis, sent_moves, full)
-    if move == HANDOFF and wants_callback(text):
-        move = CALLBACK_REQUESTED
     prepared = None
     if move == BOOK_MEETING:
         gap = booking_gap(settings, person)
@@ -1510,14 +1435,6 @@ def schedule_follow_up(settings, business, person, analysis, now_utc):
     return follow_up_id
 
 
-def wants_callback(text):
-    """A phone number together with a specific time -- not just "call me" --
-    is a job for a person to actually place, however requires_human classified it."""
-    from . import notify
-    summary = notify.extract_summary(text or '')
-    return bool(summary['phone'] and summary['time'])
-
-
 def apply_move_effects(settings, business, person, analysis, move, text, now_utc):
     """Side effects a move's decision requires beyond its wording: deactivating
     a contact, creating a referral, scheduling a follow-up, or telling the
@@ -1530,7 +1447,7 @@ def apply_move_effects(settings, business, person, analysis, move, text, now_utc
         create_referral(settings, business, person, analysis, now_utc=now_utc)
         deactivate_person(settings, person['id'], 'referred', move=move)
     elif move == FACT_CORRECTION:
-        log_event(settings, business['id'], person['id'], 'fact_correction', analysis.get('fact_correction') or '')
+        log_event(settings, business['id'], person['id'], 'fact_correction', '')
     elif move == DEFER:
         schedule_follow_up(settings, business, person, analysis, now_utc)
     elif move in (HANDOFF, CALLBACK_REQUESTED):

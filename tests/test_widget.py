@@ -400,6 +400,9 @@ def test_widget_hides_booking_when_the_calendar_is_not_connected(client, setting
     key = enable_widget(settings)
     monkeypatch.setattr(llm, 'ask', _meeting_ask)
     monkeypatch.setattr(widget, 'PERSON_GAP', timedelta(0))
+    # No calendar and an explicit call/meeting request is a handoff (same as
+    # a letter, per reply_rules) -- that handoff still needs somewhere to go.
+    monkeypatch.setattr('app.notify.system_email', lambda *a, **k: True)
     opened = post_chat(client, key, 'We miss calls and want this fixed.')
     offered = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
     body = offered.json()['messages'][-1]['body']
