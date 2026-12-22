@@ -214,15 +214,13 @@ free -h
 ## 10. Чек-лист для Алёны: что вводить и куда (коротко)
 
 **Секреты — только имена переменных, значения берутся из своих источников
-(Cloudflare, Lemon Squeezy, Anthropic, Telegram), не из этого файла:**
+(Cloudflare, PayPal, Anthropic, Telegram), не из этого файла:**
 
 - `/opt/evorove/.env` (создаётся `setup.sh` из `.env.example`, редактировать
   через `sudoedit`, раздел 3): `APP_BASE_URL`, `SECRET_KEY`, `DB_PATH` —
   обязательны для запуска; далее `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`,
-  `DAILY_TOKEN_BUDGET`, `PER_RUN_TOKEN_BUDGET`, `LEMONSQUEEZY_API_KEY`,
-  `LEMONSQUEEZY_WEBHOOK_SECRET`, `LEMONSQUEEZY_STORE_ID`,
-  `LEMONSQUEEZY_VARIANT_STARTER`, `LEMONSQUEEZY_VARIANT_PRO`,
-  `BILLING_TEST_MODE_ALLOWED_EMAILS`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`,
+  `DAILY_TOKEN_BUDGET`, `PER_RUN_TOKEN_BUDGET`, `PAYPAL_STARTER_URL`,
+  `PAYPAL_PRO_URL`, `SYSTEM_SMTP_HOST`, `SYSTEM_SMTP_PORT`,
   `SYSTEM_SMTP_USER`, `SYSTEM_SMTP_PASSWORD`, `SYSTEM_SMTP_FROM`,
   `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CLIENT_ZERO_BUSINESS_ID`,
   `TIMEZONE_OWNER`, `MARKET_SIGNALS`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`

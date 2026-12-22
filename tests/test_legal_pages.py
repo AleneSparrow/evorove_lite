@@ -33,7 +33,7 @@ def test_legal_pages_describe_the_current_product(client):
             assert client.get(path).status_code == 200
         lowered = html.lower()
         if path == '/terms':
-            assert '3-day free trial' in lowered
+            assert '7-day free trial' in lowered
             assert 'there is no free period' not in lowered
         else:
             assert 'trial' not in lowered
@@ -46,10 +46,10 @@ def test_legal_pages_describe_the_current_product(client):
     assert 'Address: [operator address pending].' in terms
     assert 'Finding people in the open web is part of the Service.' in terms
     assert 'Search results vary. The Service does not promise any number of leads, replies, meetings or sales.' in terms
-    assert 'the subscription price shown at checkout' in terms
+    assert 'the subscription price shown on the' in terms
     assert 'href="/#pricing"' in terms
     assert '$199' not in terms and '$499' not in terms
-    assert 'Refunds follow Lemon Squeezy' in terms
+    assert 'Payment is collected by PayPal' in terms
     assert 'aggregate liability is limited to the amount you paid for the subscription in the three months before the event' in terms
     assert 'This section will be added. It will state the governing law and the venue.' in terms
     assert 'until the end of the period already paid' in terms
@@ -76,7 +76,7 @@ def test_legal_pages_describe_the_current_product(client):
     assert 'Address: [operator address pending].' in dpa
     assert 'service provider' in dpa.lower()
     subprocessors = pages['/subprocessors']
-    for name in ('Lemon Squeezy', 'Anthropic', 'Cloudflare', 'R2', 'JustHost', 'Netherlands', 'Resend'):
+    for name in ('PayPal', 'Anthropic', 'Cloudflare', 'R2', 'JustHost', 'Netherlands', 'Resend'):
         assert name in subprocessors
     assert 'System email delivery: password resets and account notifications' in subprocessors
     assert 'Cloudflare Email Routing forwards incoming email addressed to support@evorove.com' in subprocessors

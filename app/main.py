@@ -35,7 +35,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "same-origin",
     "Strict-Transport-Security": "max-age=31536000",
     "Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
-    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action 'self' https://*.lemonsqueezy.com",
+    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action 'self'",
 }
 
 
@@ -149,7 +149,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         nonce = request.cookies.get("csrf") or secrets.token_urlsafe(24)
         csrf = URLSafeTimedSerializer(s.secret, salt="csrf").dumps(nonce)
         response = templates.TemplateResponse(request=request, name=template, context={
-            "csrf": csrf, **context,
+            "csrf": csrf, **billing.payment_links(s), **context,
             "operator_name": s.operator_name, "operator_address": s.operator_address})
         response.set_cookie("csrf", nonce, secure=True, httponly=True, samesite="lax", max_age=3600)
         return response
@@ -465,7 +465,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         business = board.business(s, user['business_id'])
-        if business['plan'] not in {'starter', 'pro'} or not billing.entitled(business, settings=s):
+        if not billing.is_client_zero(business, s) and (
+                business['plan'] not in {'trial', 'starter', 'pro'} or not billing.entitled(business, settings=s)):
             raise HTTPException(403, 'An active Starter or Pro subscription is required')
         rows = contacts.csv_rows(fields['csv']) if 'csv' in fields else [fields]
         report = await run_in_threadpool(contacts.add, s, user['business_id'], rows)
@@ -477,13 +478,31 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         return render(request, 'billing.html', business=board.business(s, user['business_id']))
 
-    @app.post('/billing/portal')
-    async def billing_portal(request: Request):
-        await form(request)
+    @app.get('/admin')
+    def admin_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        url = await run_in_threadpool(billing.portal, s, user)
-        return RedirectResponse(url, status_code=303)
+        billing.require_operator(s, user)
+        return render(request, 'admin.html', clients=billing.list_clients(s),
+                      business=board.business(s, user['business_id']))
+
+    @app.post('/admin/{business_id}/activate/{plan}')
+    async def admin_activate(request: Request, business_id: str, plan: str):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        billing.require_operator(s, user)
+        await run_in_threadpool(billing.activate, s, business_id, plan, fields.get('payment_note', ''), user['id'])
+        return RedirectResponse('/admin', status_code=303)
+
+    @app.post('/admin/{business_id}/extend')
+    async def admin_extend(request: Request, business_id: str):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        billing.require_operator(s, user)
+        await run_in_threadpool(billing.extend, s, business_id, fields.get('payment_note', ''), user['id'])
+        return RedirectResponse('/admin', status_code=303)
 
     ANTHROPIC_CONSOLE = {
         'console': 'https://console.anthropic.com/',
@@ -879,23 +898,6 @@ def create_app(settings=None, *, scheduler_enabled=True):
         # The signed bearer token authorizes RFC 8058 one-click POST without a session.
         email = board.unsubscribe(request.app.state.settings, token, apply=True)
         return render(request, 'unsubscribe.html', email=email, token=token, done=True)
-
-    @app.post("/billing/checkout/{plan}")
-    async def checkout(request: Request, plan: str):
-        await form(request)
-        s = request.app.state.settings
-        user = auth.current_user(s, request)
-        url = await run_in_threadpool(billing.checkout, s, user, plan)
-        return RedirectResponse(url, status_code=303)
-
-    @app.post("/billing/webhook")
-    @app.post("/api/v1/billing/webhook")
-    async def webhook(request: Request):
-        payload = await request.body()
-        if len(payload) > 262144:
-            raise HTTPException(413, "Event is too large")
-        await run_in_threadpool(billing.webhook, request.app.state.settings, payload, request.headers.get("x-signature"))
-        return {"ok": True}
 
     @app.get("/c/{token}")
     def chat_page(request: Request, token: str):

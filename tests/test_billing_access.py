@@ -8,7 +8,7 @@ import pytest
 
 from app import billing, scheduler
 from app.db import connect, migrate
-from test_core import client, settings, signup, business, event, deliver, form
+from test_core import client, settings, signup, business, form
 from test_pricing import activate, upload
 
 
@@ -25,29 +25,28 @@ def test_cancelled_access_across_webhook_import_search_and_scheduler(client, set
     if ends == 'future':
         ends = (datetime.now(timezone.utc) + timedelta(days=3)).astimezone(
             timezone(timedelta(hours=7))).isoformat()
-    snapshot = event(business(settings)['id'], status='cancelled')
-    snapshot['meta']['event_name'] = 'subscription_cancelled'
-    snapshot['data']['attributes'].update(ends_at=ends, variant_id=200 if plan == 'pro' else 100)
-    assert deliver(client, settings, snapshot).status_code == 200
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET paid_until=?, subscription_status='incomplete', outreach_paused=0", (ends,))
     row = business(settings)
     moment = datetime(2026, 11, 3, 13, tzinfo=timezone.utc)
+    # Access is evaluated at "now" for HTTP routes; pin paid_until relative to wall clock for those.
+    live_allowed = bool(ends and billing.utc_date(ends) and datetime.now(timezone.utc) < billing.utc_date(ends))
     assert billing.entitled(row, moment) == allowed
     assert billing.can_search(row, moment) == (allowed and plan == 'pro')
-    assert billing.can_search(row) == (allowed and plan == 'pro')
-    assert row['subscription_ends_at'] == (billing.utc_date(ends).isoformat() if billing.utc_date(ends) else None)
     response = form(client, '/app/contacts', email='buyer@example.com', note='Manual follow up takes too long')
-    assert response.status_code == (200 if allowed else 403)
+    assert response.status_code == (200 if live_allowed else 403)
     jobs = scheduler.Scheduler(settings)
     calls = []
     monkeypatch.setattr(jobs, 'dispatch', lambda bid, kind, since=None: calls.append(kind))
     client.portal.call(jobs.tick, moment)
     assert calls == ((['search'] if plan == 'pro' else []) + ['send', 'poll'] if allowed else [])
-    assert client.get('/app/search-preview/status').status_code == (200 if allowed and plan == 'pro' else 403)
+    if live_allowed:
+        assert client.get('/app/search-preview/status').status_code == (200 if plan == 'pro' else 403)
 
 
 def test_scheduler_runs_send_and_search_for_client_zero_without_a_subscription(client, settings, monkeypatch):
-    # Client 0 (Evorove selling its own subscription) never has a real Lemon
-    # Squeezy subscription or a 'pro' plan of its own, but it must still run.
+    # Client 0 (Evorove selling its own subscription) never needs a paid plan
+    # of its own, but it must still run.
     signup(client)
     zero = business(settings)['id']
     settings.values['CLIENT_ZERO_BUSINESS_ID'] = zero
@@ -66,7 +65,8 @@ def test_scheduler_does_not_run_for_an_ordinary_business_without_a_subscription(
     bid = business(settings)['id']
     settings.values['CLIENT_ZERO_BUSINESS_ID'] = 'some-other-business'
     with connect(settings.db_path) as db:
-        db.execute("UPDATE businesses SET outreach_paused=0,brief='x' WHERE id=?", (bid,))
+        db.execute("UPDATE businesses SET outreach_paused=0,brief='x',trial_ends_at=? WHERE id=?",
+                   ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), bid))
     moment = datetime(2026, 11, 3, 13, tzinfo=timezone.utc)
     jobs = scheduler.Scheduler(settings)
     calls = []
@@ -75,30 +75,23 @@ def test_scheduler_does_not_run_for_an_ordinary_business_without_a_subscription(
     assert calls == []
 
 
-def test_cancelled_deadline_expires_without_expired_webhook_and_resume_clears_it(client, settings):
+def test_paid_until_expires_and_extend_restores_access(client, settings):
     signup(client)
-    snapshot = event(business(settings)['id'], status='cancelled')
-    snapshot['data']['attributes']['ends_at'] = '2026-11-04T00:00:00Z'
-    assert deliver(client, settings, snapshot).status_code == 200
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET plan='starter', paid_until='2026-11-04T00:00:00+00:00'")
     row = business(settings)
     assert billing.entitled(row, datetime(2026, 11, 3, tzinfo=timezone.utc))
     assert not billing.entitled(row, datetime(2026, 11, 4, tzinfo=timezone.utc))
-    snapshot['meta']['event_name'] = 'subscription_resumed'
-    snapshot['data']['attributes'].update(status='active', updated_at='2026-11-03T11:00:00Z')
-    assert deliver(client, settings, snapshot).status_code == 200
-    row = business(settings)
-    assert row['subscription_ends_at'] is None and billing.entitled(row)
-    # A stale cancellation must not restore the old deadline.
-    stale = event(row['id'], status='cancelled')
-    stale['data']['attributes']['ends_at'] = '2099-01-01T00:00:00Z'
-    deliver(client, settings, stale)
-    assert business(settings)['subscription_ends_at'] is None
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET paid_until='2099-01-01T00:00:00+00:00'")
+    assert billing.entitled(business(settings))
 
 
 @pytest.mark.parametrize('status', ['paused', 'past_due', 'unpaid', 'expired'])
 def test_other_statuses_do_not_grant_access(client, settings, status):
     signup(client)
-    row = business(settings) | {'subscription_status': status, 'subscription_ends_at': '2099-01-01T00:00:00Z'}
+    row = business(settings) | {'plan': 'starter', 'paid_until': None, 'trial_ends_at': None,
+                                'subscription_status': status, 'subscription_ends_at': '2099-01-01T00:00:00Z'}
     assert not billing.entitled(row)
 
 

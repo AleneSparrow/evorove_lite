@@ -1,9 +1,6 @@
 """Customer journey across the core, search, outreach, billing, and board seams."""
 import asyncio
-import hashlib
-import hmac
 import inspect
-import json
 import re
 from email.message import EmailMessage
 from uuid import uuid4
@@ -11,7 +8,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
-from app import billing, llm, outreach
+from app import llm, outreach
 from app.db import connect, now
 from app.main import create_app
 from app.settings import Settings
@@ -23,25 +20,13 @@ def submit(client, page, target=None, **fields):
     return client.post(target or page, data={'csrf': token, **fields})
 
 
-def webhook(client, settings, event):
-    data = event.get('data')
-    if isinstance(data, dict):
-        data.setdefault('attributes', {}).setdefault('store_id', settings.get('LEMONSQUEEZY_STORE_ID'))
-    payload = json.dumps(event).encode()
-    signature = hmac.new(settings.get('LEMONSQUEEZY_WEBHOOK_SECRET').encode(), payload,
-                         hashlib.sha256).hexdigest()
-    return client.post('/billing/webhook', content=payload, headers={'x-signature': signature})
-
-
 def test_customer_path(monkeypatch, tmp_path):
     settings = Settings({
         'SECRET_KEY': 'customer-path-test-' * 4,
         'DB_PATH': str(tmp_path / 'customer-path.sqlite3'),
         'APP_BASE_URL': 'https://testserver',
-        'LEMONSQUEEZY_WEBHOOK_SECRET': 'test-webhook',
-        'LEMONSQUEEZY_VARIANT_STARTER': '100',
-        'LEMONSQUEEZY_VARIANT_PRO': '200',
-        'BILLING_TEST_MODE_ALLOWED_EMAILS': 'owner@example.com',
+        'PAYPAL_STARTER_URL': 'https://www.paypal.com/webapps/billing/plans/starter-test',
+        'PAYPAL_PRO_URL': 'https://www.paypal.com/webapps/billing/plans/pro-test',
     })
     sent = []
 
@@ -90,14 +75,10 @@ def test_customer_path(monkeypatch, tmp_path):
         with connect(settings.db_path) as db:
             bid = db.execute('SELECT id FROM businesses').fetchone()[0]
 
-        activation = {
-            'meta': {'event_name': 'subscription_created', 'event_id': 'subscription-created-e2e',
-                     'custom_data': {'business_id': bid}, 'test_mode': True},
-            'data': {'type': 'subscriptions', 'id': 'sub-e2e', 'attributes': {
-                'variant_id': 200, 'customer_id': 7, 'status': 'active',
-                'updated_at': '2026-11-03T10:00:00Z', 'test_mode': True}},
-        }
-        assert webhook(client, settings, activation).status_code == 200
+        from datetime import datetime, timedelta, timezone
+        with connect(settings.db_path) as db:
+            db.execute("UPDATE businesses SET plan='pro', paid_until=?, outreach_paused=0 WHERE id=?",
+                       ((datetime.now(timezone.utc) + timedelta(days=30)).isoformat(), bid))
         from app.keys import store
         store(settings, bid, 'sk-ant-test-xxxx')
         # Business setup: niche + keywords instead of a brief, the owner's own mailbox
@@ -190,13 +171,7 @@ def test_customer_path(monkeypatch, tmp_path):
             assert db.execute("SELECT count(*) FROM messages WHERE person_id=? AND direction='in'", (alice['id'],)).fetchone()[0] == 2
             assert db.execute("SELECT count(*) FROM messages WHERE person_id=? AND move='offer'", (alice['id'],)).fetchone()[0] == 1
 
-        payment = {
-            'meta': {'event_name': 'order_created', 'event_id': 'order-paid-e2e',
-                     'custom_data': {'business_id': bid, 'person_id': alice['id']}, 'test_mode': True},
-            'data': {'type': 'orders', 'id': 'order-e2e', 'attributes': {
-                'total': 4900, 'created_at': '2026-11-03T12:00:00Z', 'test_mode': True}},
-        }
-        assert webhook(client, settings, payment).status_code == 200
+        assert submit(client, '/app', '/app/people/' + alice['id'] + '/payment', confirm='yes').status_code == 200
         with connect(settings.db_path) as db:
             assert db.execute('SELECT stage FROM people WHERE id=?', (alice['id'],)).fetchone()[0] == 'done'
             assert db.execute('SELECT count(*) FROM payments WHERE person_id=?', (alice['id'],)).fetchone()[0] == 1

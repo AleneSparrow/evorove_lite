@@ -143,9 +143,12 @@ def profile_business_name(name, email):
 
 
 def insert_owner(db, email, password_hash, name):
+    from .billing import trial_ends_at_from
     business, user = str(uuid4()), str(uuid4())
-    db.execute("INSERT INTO businesses(id,name,created_at) VALUES (?,?,?)", (business, name, now()))
-    db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (user, email, password_hash, business, "owner", now()))
+    created = now()
+    db.execute("INSERT INTO businesses(id,name,created_at,plan,trial_ends_at) VALUES (?,?,?,?,?)",
+               (business, name, created, "trial", trial_ends_at_from(created)))
+    db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (user, email, password_hash, business, "owner", created))
     return user
 
 

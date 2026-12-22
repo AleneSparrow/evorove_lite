@@ -1,7 +1,7 @@
 # evorove_lite
 
 Один процесс FastAPI, SQLite WAL, серверные Jinja-шаблоны. Python **3.12**.
-Реализованы каркас, авторизация, Lemon Squeezy, доска, настройки, публичный сайт,
+Реализованы каркас, авторизация, оплата через PayPal-ссылки, доска, настройки, публичный сайт,
 отписка и встроенный планировщик.
 Поиск и рассылка реализованы: Claude ищет людей с проверяемыми источниками,
 первые письма и IMAP-ответы проходят через guards и политику продаж.
@@ -54,10 +54,9 @@ webhook и checkout проверяются в тестах с фиктивным
   с доверенным сертификатом. Для локальной работы можно оставить SMTP пустым.
   Ссылки сброса и пароли никогда не выводятся в консоль. При сбое SMTP пользователь
   видит нейтральный ответ, в таблице `log` появляется `reset_mail_failed` без секретов.
-- Оплата: `LEMONSQUEEZY_API_KEY`, `LEMONSQUEEZY_WEBHOOK_SECRET`,
-  `LEMONSQUEEZY_STORE_ID`, `LEMONSQUEEZY_VARIANT_STARTER`,
-  `LEMONSQUEEZY_VARIANT_PRO`, `BILLING_TEST_MODE_ALLOWED_EMAILS` (список через запятую).
-  Для проверки используйте test API key и ID тестовых вариантов.
+- Оплата: `PAYPAL_STARTER_URL`, `PAYPAL_PRO_URL` (ссылки на подписки PayPal).
+  Пустая ссылка прячет кнопку и показывает Contact us. После оплаты владелец
+  активирует план на `/admin` на 30 дней.
 - Часовой пояс владельца: `TIMEZONE_OWNER=Asia/Ho_Chi_Minh` (это значение по умолчанию).
   По нему считаются сутки для дневного лимита первых писем и планового поиска.
   Сбои фоновых задач записываются в таблицу `log` (`job_failed`).
@@ -67,24 +66,10 @@ webhook и checkout проверяются в тестах с фиктивным
   `PER_RUN_TOKEN_BUDGET` (лимит токенов на запуск), `MARKET_SIGNALS` (опциональный
   поиск рыночных сигналов; включение: `true`). Реальных значений для тестов не нужно.
 
-В Lemon Squeezy настройте webhook `https://<домен>/billing/webhook` на события
-`subscription_created`, `subscription_updated`, `subscription_cancelled`,
-`subscription_resumed`, `subscription_expired`, `subscription_paused`, `subscription_unpaused`,
-`subscription_payment_success`, `subscription_payment_recovered`, `subscription_payment_failed`,
-`order_created`.
-Обновления подписки управляют доступом; успешные invoice-события отдельно записывают
-сумму платежа в `payments` и не дублируются по ID invoice.
-Для локальной проверки нужен доступный HTTPS-адрес; `APP_BASE_URL` должен совпадать с ним.
-Регистрация → выбор плана → hosted checkout → подписанный webhook → статус подписки.
-Переход обратно из checkout сам по себе не активирует подписку.
-Тестовое событие чужого владельца отвечает 200, записывает `billing_test_ignored`
-и оставляет бизнес неактивированным. Подпись, дубли и устаревшие события проверяются.
-При отсутствии отдельного event ID используется SHA-256 исходного тела: ID объекта
-подписки не является ID доставки.
-
-Контракты интеграции сверены с официальными страницами
-[Create a Checkout](https://docs.lemonsqueezy.com/api/checkouts/create-checkout) и
-[Sync With Webhooks](https://docs.lemonsqueezy.com/guides/developer-guide/webhooks).
+Регистрация открывает 7-дневный trial (`billing.TRIAL_DAYS`). Кнопки Subscribe
+ведут на PayPal в новой вкладке. Доступ: `plan` trial/starter/pro, `paid_until`,
+`payment_note`. По окончании trial или paid_until без продления агент на паузе,
+данные не удаляются. Напоминание об оплате уходит за 3 дня до `paid_until`, один раз.
 
 ## Проверка
 
@@ -95,7 +80,7 @@ make lint
 
 `lint` — проверка синтаксиса и пробелов без дополнительных зависимостей.
 Тесты используют временные SQLite-файлы, HTTPS TestClient, перехват SMTP и mock checkout;
-реальные письма, платежи и обращения к Lemon Squeezy не выполняются.
+реальные письма и платежи не выполняются.
 Для ручной приёмки: зарегистрироваться, выйти/войти, запросить и применить ссылку сброса,
 оплатить тестовый план с allowlisted email и дождаться webhook.
 Локальный сброс можно полностью проверить через файловый mailbox без SMTP.
@@ -129,9 +114,8 @@ make lint
 15 минут вне тихих часов, почта каждые 5 минут (Gmail history или IMAP).
 После позднего старта дневные задачи догоняются один раз. Автоматические задания
 применяются к бизнесам с outreach_paused=0 и доступом по billing.entitled:
-статус active, on_trial (пока trial_ends_at в будущем или не задан), либо cancelled
-с корректной датой subscription_ends_at в будущем.
-Остальные статусы доступа не дают. Плановый поиск блокируется
+trial пока trial_ends_at в будущем, либо starter/pro пока paid_until в будущем.
+Остальные состояния доступа не дают. Плановый поиск блокируется
 только успешным поиском за текущие сутки TIMEZONE_OWNER; сбой допускает повтор.
 Общий лимит поиска — 20 новых контактов за сутки владельца. Внешние вызовы работают
 в потоках этого же процесса. Запуски и ошибки записываются в runs; сбой не останавливает
@@ -166,31 +150,25 @@ make test-browser
 
 Playwright используется только в dev-зависимостях. Тесты запускают настоящий
 Chromium и временный HTTPS uvicorn с отдельной SQLite. Проверяются регистрация,
-выход/вход, отправка формы настроек и Choose Starter с 303-переходом на разрешённый
-Lemon Squeezy host. API checkout замокирован; тестовый CONNECT-прокси направляет внешний checkout-host
-на локальную HTTPS-страницу, сохраняя проверку CSP в Chromium;
-реальных регистраций у провайдера, платежей и писем нет. Сертификат генерируется
+выход/вход, отправка формы настроек и кнопки Subscribe на PayPal-ссылки.
+Реальных платежей и писем нет. Сертификат генерируется
 только для тестового сервера, системное хранилище доверия не меняется.
 
 Referrer-Policy — same-origin; Origin: null и чужой Origin для форм запрещены.
-CSP form-action разрешает только self и https://*.lemonsqueezy.com.
+CSP form-action разрешает только self.
 
-События с custom_data.person_id относятся к оплате оффера клиента: order_created
-и subscription_payment_success записывают оплату и переводят своего человека в Done,
-не меняя plan/subscription_status/ls_subscription_id бизнеса и не требуя совпадения
-его подписки с подпиской клиента. Остальные события с person_id не меняют тариф.
-Ручная кнопка Record payment доступна только на Offer made; повтор подтверждения
-уже Done не создаёт новую оплату.
+Оплата оффера клиента записывается кнопкой Record payment на карточке Offer made
+и переводит человека в Done. Повторное подтверждение уже Done не создаёт новую оплату.
 
 
 ## Тарифы и контакты
 
 Starter — **$199/месяц**: продажа своим контактам от первого письма до оплаты,
 без поиска. Pro — **$499/месяц**: всё из Starter плюс поиск по США, до примерно
-20 новых людей в день при наличии проверенных совпадений. Оба тарифа: 3-day free trial.
-Отмена в любой момент через Plans → Change plan or cancel.
-Поиск, Search preview и автоматический дневной поиск требуют `plan=pro` и доступ по `billing.entitled`
-(`active` или `on_trial`). На время trial действуют потолки `TRIAL_MAX_SENDS` (по умолчанию 30) и
+20 новых людей в день при наличии проверенных совпадений. Новый аккаунт: 7-day free trial.
+Оплата — ссылки PayPal; план активирует владелец на `/admin`.
+Поиск, Search preview и автоматический дневной поиск требуют доступ по `billing.entitled`
+и `plan=pro` (на trial поиск тоже доступен в пределах лимита). На время trial действуют потолки `TRIAL_MAX_SENDS` (по умолчанию 30) и
 `TRIAL_MAX_SEARCH_RUNS` (по умолчанию 1).
 
 Оба активных тарифа: Board → Add contacts → CSV или Add one.
@@ -201,14 +179,7 @@ Email и note обязательны. Note (до 500 символов) — ре�
 ничего. Источник своих контактов — owner; они поступают в Cold, а рассылка использует
 существующие guards и текущую паузу. Схема SQLite и миграции не менялись.
 
-В Lemon Squeezy владелец создаёт один продукт с двумя subscription-вариантами:
-Starter — USD 199 каждые 1 month, Pro — USD 499 каждые 1 month, у каждого варианта
-3-day free trial. ID вариантов нужно вписать в `LEMONSQUEEZY_VARIANT_STARTER` /
-`LEMONSQUEEZY_VARIANT_PRO`. Для смены плана разрешите переходы между вариантами
-в Customer Portal; приложение открывает свежую ссылку портала, а тариф обновляет
-только подписанный webhook. Checkout отправляет `skip_trial=true` только если этот
-email или Lemon Squeezy `customer_id` уже использовали trial. Шаги кабинета —
-[docs/TRIAL_RU.md](docs/TRIAL_RU.md). Варианты автоматически не создаются.
-Официальные инструкции: [Free Trials](https://docs.lemonsqueezy.com/help/products/free-trials),
-[Variants](https://docs.lemonsqueezy.com/help/products/variants),
-[Subscriptions](https://docs.lemonsqueezy.com/help/products/subscriptions).
+Владелец вставляет ссылки подписок в `PAYPAL_STARTER_URL` и `PAYPAL_PRO_URL`.
+После оплаты клиент ждёт ручную активацию на `/admin`: Activate Starter 30 days,
+Activate Pro 30 days или Extend 30 days, с заметкой (ID платежа PayPal).
+Каждое действие пишется в `log`.

@@ -9,7 +9,7 @@ from test_forms import register
 
 
 def test_settings_mailbox_screenshots(page, live_app):
-    base, settings, _ = live_app
+    base, settings = live_app
     register(page, base)
     output = Path(__file__).resolve().parents[2] / 'docs/screenshots'
     output.mkdir(parents=True, exist_ok=True)
@@ -18,6 +18,10 @@ def test_settings_mailbox_screenshots(page, live_app):
     expect(page.get_by_role('button', name='Connect Gmail', exact=True)).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'settings-gmail-connect.png'), full_page=True)
+    page.get_by_text('Other email', exact=True).click()
+    expect(page.get_by_label('Email address', exact=True)).to_be_visible()
+    page.evaluate('() => document.fonts.ready')
+    page.screenshot(path=str(output / 'settings-other-provider.png'), full_page=True)
 
     with connect(settings.db_path) as db:
         db.execute(
@@ -25,7 +29,7 @@ def test_settings_mailbox_screenshots(page, live_app):
             ('owner@gmail.com', encrypt_password(settings, 'refresh-token')))
     page.reload()
     expect(page.get_by_text('owner@gmail.com', exact=True)).to_be_visible()
-    expect(page.get_by_text('Connected', exact=True)).to_be_visible()
+    expect(page.locator('.mailbox-line')).to_contain_text('Connected')
     expect(page.get_by_role('button', name='Disconnect', exact=True)).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'settings-gmail-connected.png'), full_page=True)
@@ -37,8 +41,3 @@ def test_settings_mailbox_screenshots(page, live_app):
     expect(page.get_by_role('button', name='Connect Gmail', exact=True)).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'settings-gmail-reconnect.png'), full_page=True)
-
-    page.get_by_text('Other email provider', exact=True).click()
-    expect(page.get_by_label('Host').first).to_be_visible()
-    page.evaluate('() => document.fonts.ready')
-    page.screenshot(path=str(output / 'settings-other-provider.png'), full_page=True)

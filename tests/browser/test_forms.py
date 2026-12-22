@@ -16,13 +16,13 @@ def register(page, base):
 
 
 def test_signup_in_chromium(page, live_app):
-    base, _, _ = live_app
+    base, _ = live_app
     register(page, base)
     expect(page.get_by_role('heading', name='Browser acceptance', exact=True)).to_be_visible()
 
 
 def test_login_in_chromium(page, live_app):
-    base, _, _ = live_app
+    base, _ = live_app
     register(page, base)
     page.get_by_role('button', name='Log out', exact=True).click()
     expect(page).to_have_url(base + '/login')
@@ -36,42 +36,36 @@ def test_login_in_chromium(page, live_app):
 
 
 def test_settings_form_in_chromium(page, live_app):
-    base, settings, _ = live_app
+    base, settings = live_app
     register(page, base)
     page.get_by_role('link', name='Business settings', exact=True).click()
-    page.get_by_label('Postal address (required)', exact=True).fill('123 Test Street, Austin TX 78701')
-    page.get_by_label('Offer text', exact=True).fill('Test offer for browser acceptance')
-    page.get_by_label('Search brief', exact=True).fill('US founders with public evidence')
+    page.get_by_label('Mailing address (required)', exact=True).fill('123 Test Street, Austin TX 78701')
+    page.get_by_label('Welcome email', exact=True).fill('Test offer for browser acceptance')
+    page.get_by_label('Sender name', exact=True).fill('Browser Sender')
     with page.expect_response(lambda r: r.url == base + '/app/settings' and r.request.method == 'POST') as result:
         page.get_by_role('button', name='Save settings', exact=True).click()
     assert result.value.status == 303
     assert result.value.request.headers['origin'] == base
-    expect(page.get_by_role('status')).to_have_text('Settings saved.')
+    expect(page.get_by_text('Settings saved.', exact=True)).to_be_visible()
     with connect(settings.db_path) as db:
-        row = db.execute('SELECT postal_address,brief FROM businesses').fetchone()
+        row = db.execute('SELECT postal_address,welcome_email,sender_name FROM businesses').fetchone()
         assert row['postal_address'] == '123 Test Street, Austin TX 78701'
-        assert row['brief'] == 'US founders with public evidence'
+        assert row['welcome_email'] == 'Test offer for browser acceptance'
+        assert row['sender_name'] == 'Browser Sender'
 
 
-def test_choose_starter_follows_external_303_without_csp_block(page, live_app):
-    base, _, calls = live_app
+def test_subscribe_links_open_paypal_in_a_new_tab(page, live_app):
+    base, _ = live_app
     register(page, base)
-    violations = []
-    page.on('console', lambda msg: violations.append(msg.text) if msg.type == 'error' else None)
-    # Test-only CONNECT proxy maps this external origin to the local TLS server.
-    with page.expect_response(lambda r: r.url == base + '/billing/checkout/starter') as result:
-        page.get_by_role('button', name='Choose Starter', exact=True).click()
-    assert result.value.status == 303
-    assert result.value.headers['location'] == 'https://sandbox.lemonsqueezy.com/checkout/acceptance'
-    expect(page).to_have_url('https://sandbox.lemonsqueezy.com/checkout/acceptance')
-    expect(page.get_by_role('heading', name='Test checkout destination')).to_be_visible()
-    assert len(calls) == 1
-    assert calls[0]['data']['relationships']['variant']['data']['id'] == '100'
-    assert not any('form-action' in text or 'Content Security Policy' in text for text in violations)
+    page.goto(base + '/app/billing')
+    starter = page.get_by_role('link', name='Subscribe — $199/mo', exact=True)
+    expect(starter).to_be_visible()
+    assert starter.get_attribute('target') == '_blank'
+    assert starter.get_attribute('href').startswith('https://www.paypal.com/')
 
 
 def test_starter_import_csv_and_add_one_in_chromium(page, live_app):
-    base, settings, _ = live_app
+    base, settings = live_app
     register(page, base)
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='starter',subscription_status='active'")
@@ -94,7 +88,7 @@ def test_starter_import_csv_and_add_one_in_chromium(page, live_app):
 
 def test_landing_desktop_and_mobile_screenshots(page, live_app):
     from pathlib import Path
-    base, _, _ = live_app
+    base, _ = live_app
     output = Path(__file__).resolve().parents[2] / 'docs/screenshots'
     output.mkdir(parents=True, exist_ok=True)
     for label, viewport in [('desktop', {'width':1440,'height':1000}), ('mobile', {'width':390,'height':844})]:
@@ -103,8 +97,8 @@ def test_landing_desktop_and_mobile_screenshots(page, live_app):
         expect(page).to_have_title('Evorove — Find. Close. Next.')
         expect(page.locator('.ev-hero-h1')).to_have_text('FIND.CLOSE.NEXT.')
         expect(page.locator('.brand span')).to_have_text('Find · close · next')
-        expect(page.get_by_role('link',name='Choose Starter',exact=True)).to_be_visible()
-        expect(page.get_by_role('link',name='Choose Pro',exact=True)).to_be_visible()
+        expect(page.get_by_role('link',name='Subscribe — $199/mo',exact=True)).to_be_visible()
+        expect(page.get_by_role('link',name='Subscribe — $499/mo',exact=True)).to_be_visible()
         assert page.locator('body').evaluate('(body) => body.scrollWidth <= window.innerWidth')
         page.evaluate('() => document.fonts.ready')
         page.screenshot(path=str(output / f'landing-{label}.png'), full_page=True)
@@ -113,7 +107,7 @@ def test_landing_desktop_and_mobile_screenshots(page, live_app):
 
 def test_board_desktop_and_mobile_screenshots(page, live_app):
     from pathlib import Path
-    base, _, _ = live_app
+    base, _ = live_app
     register(page, base)
     output = Path(__file__).resolve().parents[2] / 'docs/screenshots'
     output.mkdir(parents=True, exist_ok=True)

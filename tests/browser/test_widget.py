@@ -9,7 +9,7 @@ from tests.browser.test_forms import register
 
 
 def test_widget_on_a_stub_page_sends_and_gets_a_reply(page, live_app, monkeypatch):
-    base, settings, _ = live_app
+    base, settings = live_app
     register(page, base)
     with connect(settings.db_path) as db:
         db.execute(
@@ -62,7 +62,7 @@ def wait_for_widget(page):
 
 
 def test_task_24_screenshots(page, live_app, monkeypatch):
-    base, settings, _ = live_app
+    base, settings = live_app
     register(page, base)
     with connect(settings.db_path) as db:
         db.execute(

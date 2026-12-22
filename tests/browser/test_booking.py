@@ -41,7 +41,7 @@ def test_contact_question_card_and_booking_without_email(page, live_app, monkeyp
     from test_calendar import FakeGoogle, attach
     from test_chat import _freeze_calendar, _meeting_ask
 
-    base, settings, _ = live_app
+    base, settings = live_app
     register(page, base)
     with connect(settings.db_path) as db:
         bid = db.execute("SELECT business_id FROM users WHERE email='browser@example.com'").fetchone()[0]

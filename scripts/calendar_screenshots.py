@@ -42,8 +42,7 @@ def _server(tmp):
         'APP_BASE_URL': base,
         'GOOGLE_CLIENT_ID': 'shot.apps.googleusercontent.com',
         'GOOGLE_CLIENT_SECRET': 'shot-secret',
-        'LEMONSQUEEZY_API_KEY': 'fake', 'LEMONSQUEEZY_STORE_ID': '1',
-        'LEMONSQUEEZY_VARIANT_STARTER': '100',
+        'PAYPAL_STARTER_URL': 'https://www.paypal.com/webapps/billing/plans/starter-test',
     })
     calendar.list_calendars = lambda *args, **kwargs: [
         {'id': 'primary', 'summary': 'Work', 'primary': True}]

@@ -1,6 +1,4 @@
 import hashlib
-import hmac
-import json
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
@@ -17,10 +15,9 @@ from app.settings import Settings
 @pytest.fixture
 def settings(tmp_path):
     return Settings({'SECRET_KEY': 'test-only-' * 6, 'DB_PATH': str(tmp_path / 'test.sqlite3'),
-                     'APP_BASE_URL': 'https://testserver', 'LEMONSQUEEZY_WEBHOOK_SECRET': 'test-webhook',
-                     'LEMONSQUEEZY_VARIANT_STARTER': '100', 'LEMONSQUEEZY_VARIANT_PRO': '200',
-                     'LEMONSQUEEZY_STORE_ID': '1', 'LEMONSQUEEZY_API_KEY': 'test-api',
-                     'BILLING_TEST_MODE_ALLOWED_EMAILS': 'owner@example.com'})
+                     'APP_BASE_URL': 'https://testserver',
+                     'PAYPAL_STARTER_URL': 'https://www.paypal.com/webapps/billing/plans/starter-test',
+                     'PAYPAL_PRO_URL': 'https://www.paypal.com/webapps/billing/plans/pro-test'})
 
 
 @pytest.fixture
@@ -49,21 +46,6 @@ def enable_ai(settings, business_id=None, key='sk-ant-test-xxxx'):
     bid = business_id or business(settings)['id']
     store(settings, bid, key)
     return bid
-
-
-def event(bid, test=False, stamp='2026-11-03T10:00:00Z', status='active'):
-    return {'meta': {'event_name': 'subscription_created', 'custom_data': {'business_id': bid}, 'test_mode': test},
-            'data': {'type': 'subscriptions', 'id': 'sub-1', 'attributes': {'variant_id': 100, 'customer_id': 7,
-                     'status': status, 'updated_at': stamp, 'test_mode': test}}}
-
-
-def deliver(client, settings, event):
-    data = event.get('data')
-    if isinstance(data, dict):
-        data.setdefault('attributes', {}).setdefault('store_id', settings.get('LEMONSQUEEZY_STORE_ID'))
-    payload = json.dumps(event).encode()
-    signature = hmac.new(settings.get('LEMONSQUEEZY_WEBHOOK_SECRET').encode(), payload, hashlib.sha256).hexdigest()
-    return client.post('/billing/webhook', content=payload, headers={'x-signature': signature})
 
 
 def test_migrations_and_health(client, settings):
@@ -198,47 +180,13 @@ def test_password_reset_end_to_end(client, settings, monkeypatch):
     assert form(client, '/login', email='owner@example.com', password='new password 456').status_code == 303
 
 
-@pytest.mark.parametrize('test,email,expected', [(False, 'owner@example.com', 'active'),
-    (True, 'owner@example.com', 'active'), (True, 'stranger@example.com', 'incomplete')])
-def test_billing_modes(client, settings, test, email, expected):
-    signup(client, email)
-    payload = event(business(settings)['id'], test)
-    assert deliver(client, settings, payload).status_code == 200
-    assert deliver(client, settings, payload).status_code == 200
-    assert business(settings)['subscription_status'] == expected
-    with connect(settings.db_path) as db:
-        assert db.execute('SELECT count(*) FROM billing_events').fetchone()[0] == 1
-        assert db.execute('SELECT count(*) FROM payments').fetchone()[0] == 0
-        if test and expected == 'incomplete':
-            assert db.execute("SELECT count(*) FROM log WHERE event='billing_test_ignored'").fetchone()[0] == 1
-
-
-def test_webhook_rejects_a_non_ascii_signature_header_with_401_not_500(client):
-    # A real HTTP header can carry any byte (obs-text); httpx's str-valued headers={}
-    # only accepts ASCII, so the hostile value has to go in as raw latin-1 bytes.
-    assert client.post('/billing/webhook', content=b'{}',
-                       headers={'x-signature': 'bad-é-signature'.encode('latin-1')}).status_code == 401
-
-
-def test_webhook_rejects_an_event_for_the_wrong_lemon_squeezy_store(client, settings):
+def test_signup_opens_trial_and_old_billing_routes_are_gone(client, settings):
     signup(client)
-    bid = business(settings)['id']
-    payload = event(bid)
-    payload['data']['attributes']['store_id'] = 'not-our-store'
-    assert deliver(client, settings, payload).status_code == 400
-    assert business(settings)['subscription_status'] == 'incomplete'
-
-
-def test_api_v1_billing_webhook_is_an_alias_for_the_same_handler(client, settings):
-    signup(client)
-    bid = business(settings)['id']
-    payload = event(bid)
-    payload['data']['attributes'].setdefault('store_id', settings.get('LEMONSQUEEZY_STORE_ID'))
-    body = json.dumps(payload).encode()
-    signature = hmac.new(settings.get('LEMONSQUEEZY_WEBHOOK_SECRET').encode(), body, hashlib.sha256).hexdigest()
-    response = client.post('/api/v1/billing/webhook', content=body, headers={'x-signature': signature})
-    assert response.status_code == 200
-    assert business(settings)['subscription_status'] == 'active'
+    row = business(settings)
+    assert row['plan'] == 'trial' and billing.entitled(row)
+    assert client.post('/billing/webhook', content=b'{}').status_code == 404
+    assert client.post('/api/v1/billing/webhook', content=b'{}').status_code == 404
+    assert form(client, '/app', '/billing/checkout/starter').status_code == 404
 
 
 def test_login_rate_limit_counts_only_failed_attempts(client, settings):
@@ -250,31 +198,6 @@ def test_login_rate_limit_counts_only_failed_attempts(client, settings):
         assert form(client, '/login', email='owner@example.com', password='wrong password 456').status_code == 401
     assert form(client, '/login', email='owner@example.com', password='wrong password 456').status_code == 429
     assert form(client, '/login', email='owner@example.com', password='long password 123').status_code == 429
-
-
-def test_signature_and_stale_events(client, settings):
-    signup(client)
-    bid = business(settings)['id']
-    assert client.post('/billing/webhook', content=b'{}', headers={'x-signature': 'bad'}).status_code == 401
-    assert deliver(client, settings, event(bid, status='expired')).status_code == 200
-    assert deliver(client, settings, event(bid, stamp='2026-11-02T10:00:00Z')).status_code == 200
-    assert business(settings)['subscription_status'] == 'expired'
-    assert deliver(client, settings, {'meta': {}}).status_code == 400
-
-
-def test_checkout(client, settings, monkeypatch):
-    signup(client)
-    captured = []
-    def post(url, **kwargs):
-        captured.append(kwargs['json'])
-        import httpx
-        return httpx.Response(201, json={'data': {'attributes': {'url': 'https://shop.lemonsqueezy.com/checkout/test'}}}, request=httpx.Request('POST', url))
-    monkeypatch.setattr(billing.httpx, 'post', post)
-    response = form(client, '/app', '/billing/checkout/starter')
-    assert response.status_code == 303
-    assert response.headers['location'].startswith('https://shop.lemonsqueezy.com/')
-    assert captured[0]['data']['attributes']['checkout_data']['custom']['business_id'] == business(settings)['id']
-    assert form(client, '/app', '/billing/checkout/fake').status_code == 400
 
 
 def test_payment_link_for_scopes_checkout_to_person():
@@ -291,71 +214,12 @@ def test_payment_link_for_scopes_checkout_to_person():
 
 
 def test_client_zero_is_always_entitled_without_a_subscription():
-    # Evorove selling its own subscription (client 0) never goes through Lemon
-    # Squeezy itself, so it has no real subscription_status/subscription_ends_at.
-    row = {'id': 'biz-zero', 'subscription_status': 'incomplete', 'subscription_ends_at': None}
+    # Evorove selling its own subscription (client 0) never needs a paid plan.
+    row = {'id': 'biz-zero', 'plan': None, 'paid_until': None, 'trial_ends_at': None, 'subscription_status': 'incomplete'}
     assert not billing.entitled(row)
     assert billing.entitled(row, client_zero_id='biz-zero')
     assert not billing.entitled(row, client_zero_id='some-other-business')
     assert not billing.entitled(row, client_zero_id='')
-
-
-@pytest.mark.parametrize('event_name,data_type,data_id', [
-    ('subscription_payment_success', 'subscription-invoices', 'invoice-person-1'),
-    ('order_created', 'orders', 'order-person-1'),
-])
-def test_payment_event_records_done_in_same_transaction(client, settings, monkeypatch,
-                                                        event_name, data_type, data_id):
-    signup(client)
-    bid = business(settings)['id']
-    with connect(settings.db_path) as db:
-        pid = 'person-payment-1'
-        db.execute('INSERT INTO people(id,business_id,email,pain,evidence_quote,source_url,stage,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-                   (pid, bid, 'buyer@example.com', 'Need', 'Quoted need',
-                    'https://example.com/source', 'offer_made', now(), now()))
-    if event_name.startswith('subscription_'):
-        assert deliver(client, settings, event(bid)).status_code == 200
-
-    calls = []
-    def record_payment(business_id, person_id, source, *, db=None):
-        assert db is not None
-        assert db.execute('SELECT id FROM businesses WHERE id=?', (business_id,)).fetchone()
-        calls.append((business_id, person_id, source))
-        db.execute("UPDATE people SET stage='done',updated_at=? WHERE id=? AND business_id=?",
-                   (now(), person_id, business_id))
-    monkeypatch.setattr(billing.outreach, 'record_payment', record_payment)
-    attributes = {'total': 4900, 'updated_at': '2026-11-03T11:00:00Z', 'test_mode': False}
-    if data_type == 'subscription-invoices':
-        attributes['subscription_id'] = 'sub-1'
-    payment_event = {
-        'meta': {'event_name': event_name, 'event_id': 'event-' + data_id,
-                 'custom_data': {'business_id': bid, 'person_id': pid}, 'test_mode': False},
-        'data': {'type': data_type, 'id': data_id, 'attributes': attributes},
-    }
-    assert deliver(client, settings, payment_event).status_code == 200
-    assert deliver(client, settings, payment_event).status_code == 200
-    assert calls == [(bid, pid, 'lemonsqueezy')]
-    with connect(settings.db_path) as db:
-        payment = db.execute('SELECT person_id,source FROM payments').fetchone()
-        assert tuple(payment) == (pid, 'lemonsqueezy')
-        assert db.execute('SELECT stage FROM people WHERE id=?', (pid,)).fetchone()[0] == 'done'
-
-
-def test_test_payment_event_obeys_email_allowlist(client, settings, monkeypatch):
-    signup(client, 'stranger@example.com')
-    bid = business(settings)['id']
-    called = []
-    monkeypatch.setattr(billing.outreach, 'record_payment', lambda *args, **kwargs: called.append(args))
-    payment_event = {
-        'meta': {'event_name': 'order_created', 'event_id': 'test-order-event',
-                 'custom_data': {'business_id': bid, 'person_id': 'unknown'}, 'test_mode': True},
-        'data': {'type': 'orders', 'id': 'test-order', 'attributes': {
-            'total': 100, 'created_at': '2026-11-03T11:00:00Z', 'test_mode': True}},
-    }
-    assert deliver(client, settings, payment_event).status_code == 200
-    assert called == []
-    with connect(settings.db_path) as db:
-        assert db.execute('SELECT count(*) FROM payments').fetchone()[0] == 0
 
 
 def test_staff_cannot_access_owner_pages(client, settings):
@@ -363,7 +227,7 @@ def test_staff_cannot_access_owner_pages(client, settings):
     with connect(settings.db_path) as db:
         db.execute("UPDATE users SET role='staff'")
     assert client.get('/app').status_code == 403
-    assert form(client, '/login', '/billing/checkout/starter').status_code == 403
+    assert client.get('/admin').status_code == 403
 
 
 def test_expired_session_and_reset(client, settings):
@@ -374,29 +238,6 @@ def test_expired_session_and_reset(client, settings):
         db.execute('INSERT INTO password_resets VALUES (?,?,?,0)', (auth.digest('expired'), user, '2000-01-01T00:00:00+00:00'))
     assert client.get('/app').status_code == 303
     assert form(client, '/reset', token='expired', password='another password').status_code == 400
-
-
-def test_invoice_payment_is_not_subscription_update(client, settings):
-    signup(client)
-    bid = business(settings)['id']
-    assert deliver(client, settings, event(bid)).status_code == 200
-    invoice = {'meta': {'event_name': 'subscription_payment_success'},
-               'data': {'type': 'subscription-invoices', 'id': 'invoice-1', 'attributes': {
-                   'subscription_id': 'sub-1', 'total': 4900, 'updated_at': '2026-11-03T11:00:00Z'}}}
-    assert deliver(client, settings, invoice).status_code == 200
-    invoice['meta']['event_name'] = 'subscription_payment_recovered'
-    assert deliver(client, settings, invoice).status_code == 200
-    with connect(settings.db_path) as db:
-        assert db.execute('SELECT count(*) FROM payments').fetchone()[0] == 1
-        assert db.execute('SELECT amount_cents FROM payments').fetchone()[0] == 4900
-
-
-def test_test_mode_cannot_be_string(client, settings):
-    signup(client, 'stranger@example.com')
-    payload = event(business(settings)['id'])
-    payload['meta']['test_mode'] = 'true'
-    assert deliver(client, settings, payload).status_code == 400
-    assert business(settings)['subscription_status'] == 'incomplete'
 
 
 def test_smtp_uses_verified_starttls(settings, monkeypatch):
@@ -424,21 +265,6 @@ def test_smtp_uses_verified_starttls(settings, monkeypatch):
     monkeypatch.setattr(auth.smtplib, 'SMTP', SMTP)
     auth.send_reset(settings, 'owner@example.com', 'test-token')
     assert captured[-1] == 'sent'
-
-
-def test_expired_subscription_can_be_replaced(client, settings):
-    signup(client)
-    bid = business(settings)['id']
-    assert deliver(client, settings, event(bid, status='expired')).status_code == 200
-    renewed = event(bid, stamp='2026-11-04T10:00:00Z')
-    renewed['data']['id'] = 'sub-2'
-    assert deliver(client, settings, renewed).status_code == 200
-    assert business(settings)['subscription_status'] == 'active'
-    assert business(settings)['ls_subscription_id'] == 'sub-2'
-    old = event(bid, stamp='2026-11-05T10:00:00Z', status='expired')
-    old['meta']['event_name'] = 'subscription_updated'
-    assert deliver(client, settings, old).status_code == 200
-    assert business(settings)['subscription_status'] == 'active'
 
 
 def test_local_defaults_generate_persistent_secret(tmp_path, monkeypatch):
@@ -482,6 +308,7 @@ def test_env_example_has_only_empty_values():
     assert {'MARKET_SIGNALS=', 'PER_RUN_TOKEN_BUDGET=', 'EXTRA_ALLOWED_ORIGINS=',
             'OPERATOR_NAME=', 'OPERATOR_ADDRESS=', 'TRIAL_MAX_SENDS=',
             'TRIAL_MAX_SEARCH_RUNS=', 'GOOGLE_CLIENT_ID=', 'GOOGLE_CLIENT_SECRET=',
-            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET=', 'MODEL_PRICES_PATH='} <= set(entries)
-    assert len(entries) == 32
+            'MS_CLIENT_ID=', 'MS_CLIENT_SECRET=', 'MODEL_PRICES_PATH=',
+            'PAYPAL_STARTER_URL=', 'PAYPAL_PRO_URL='} <= set(entries)
+    assert len(entries) == 29
     assert all(line.endswith('=') and line.count('=') == 1 for line in entries)

@@ -10,8 +10,16 @@ from test_core import client, settings, signup, form, business, enable_ai
 
 
 def activate(settings, plan='starter', status='active'):
+    from datetime import timedelta
+    paid_until = None
+    trial_ends = None
+    if status == 'on_trial':
+        trial_ends = (datetime.now(timezone.utc) + timedelta(days=billing.TRIAL_DAYS)).isoformat()
+    elif status == 'active' and plan in ('starter', 'pro'):
+        paid_until = (datetime.now(timezone.utc) + timedelta(days=billing.PAID_DAYS)).isoformat()
     with connect(settings.db_path) as db:
-        db.execute('UPDATE businesses SET plan=?,subscription_status=?,brief=?,outreach_paused=0', (plan, status, 'US founders with visible pain'))
+        db.execute('UPDATE businesses SET plan=?,subscription_status=?,paid_until=?,trial_ends_at=COALESCE(?, trial_ends_at),brief=?,outreach_paused=0',
+                   (plan, status, paid_until, trial_ends, 'US founders with visible pain'))
     enable_ai(settings)
 
 
@@ -132,41 +140,13 @@ def test_contact_upload_rejects_missing_csrf_and_bad_utf8(client, settings):
     assert upload(client,b'email,note\na@b.com,\xff').status_code == 400
 
 
-def test_portal_is_owner_scoped_and_validates_provider_url(client, settings, monkeypatch):
-    signup(client)
-    activate(settings)
-    with connect(settings.db_path) as db:
-        db.execute("UPDATE businesses SET ls_subscription_id='subscription-one'")
-    import httpx
-    urls = []
-    def get(url, **kwargs):
-        urls.append(url)
-        return httpx.Response(200,json={'data':{'attributes':{'urls':{'customer_portal':'https://store.lemonsqueezy.com/billing/test'}}}},request=httpx.Request('GET',url))
-    monkeypatch.setattr(billing.httpx,'get',get)
-    response = form(client,'/app/billing','/billing/portal')
-    assert response.status_code == 303 and response.headers['location'].startswith('https://store.lemonsqueezy.com/')
-    assert urls == ['https://api.lemonsqueezy.com/v1/subscriptions/subscription-one']
-
-
-def test_checkout_offers_trial_for_a_new_customer(client, settings, monkeypatch):
-    signup(client)
-    import httpx
-    payloads = []
-    def post(url, **kwargs):
-        payloads.append(kwargs['json'])
-        return httpx.Response(201,json={'data':{'attributes':{'url':'https://store.lemonsqueezy.com/checkout/test'}}},request=httpx.Request('POST',url))
-    monkeypatch.setattr(billing.httpx,'post',post)
-    assert form(client,'/app','/billing/checkout/starter').status_code == 303
-    assert payloads[0]['data']['attributes']['checkout_options']['skip_trial'] is False
-
-
 def test_public_pricing_and_copy(client):
     for path in ('/','/faq'):
         text = client.get(path).text.lower()
         assert '$199' in text and '$499' in text and 'cancel anytime' in text
-        for obsolete in ('seven-day','7-day','booked hour','calendar','booking','trained on sales books','already trained','upload photos'):
+        for obsolete in ('booked hour','calendar','booking','trained on sales books','already trained','upload photos'):
             assert obsolete not in text
-    assert '3-day free trial' in client.get('/terms').text.lower()
+    assert '7-day free trial' in client.get('/terms').text.lower()
     assert 'there is no free period' not in client.get('/terms').text.lower()
 
 

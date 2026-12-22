@@ -161,6 +161,8 @@ def test_settings_validation_keeps_removed_values(client, settings):
 def test_find_people_runs_in_background_and_surfaces_failure(client, settings, monkeypatch):
     signup(client)
     bid = business(settings)['id']
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE businesses SET trial_ends_at='2020-01-01T00:00:00+00:00'")
     assert form(client, '/app', '/app/find-people').status_code == 403
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET plan='pro',subscription_status='active',brief='US founders'")
