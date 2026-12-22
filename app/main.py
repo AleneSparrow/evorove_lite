@@ -345,22 +345,27 @@ def create_app(settings=None, *, scheduler_enabled=True):
                         f"manual:{user['business_id']}:{person_id}", now()))
         return render(request, 'person.html', person=board.person(s, user['business_id'], person_id))
 
-    @app.get('/app/messages')
-    def messages_list(request: Request):
+    @app.get('/app/conversations')
+    def conversations_list(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
         query = request.query_params.get('q', '')
-        return render(request, 'messages_list.html', dialogues=messages_view.dialogues(s, bid, query),
-                      query=query, unread_count=messages_view.unread_count(s, bid))
+        return render(request, 'conversations.html', dialogues=messages_view.dialogues(s, bid, query),
+                      query=query, selected_id=None, thread_person=None, messages=[], mailbox_url=None,
+                      unread_count=messages_view.unread_count(s, bid))
 
-    @app.get('/app/messages/{person_id}')
-    def messages_thread(request: Request, person_id: str):
+    @app.get('/app/conversations/{person_id}')
+    def conversations_thread(request: Request, person_id: str):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
+        query = request.query_params.get('q', '')
         view = messages_view.thread(s, bid, person_id)
-        return render(request, 'messages_thread.html', **view, unread_count=messages_view.unread_count(s, bid))
+        dialogues = messages_view.dialogues(s, bid, query)
+        return render(request, 'conversations.html', dialogues=dialogues, query=query, selected_id=person_id,
+                      thread_person=view['person'], messages=view['messages'], mailbox_url=view['mailbox_url'],
+                      unread_count=messages_view.unread_count(s, bid))
 
     @app.get('/app/metrics')
     def metrics_page(request: Request):

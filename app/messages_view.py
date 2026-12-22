@@ -1,6 +1,6 @@
-"""Stage 5.9: the owner's unified inbox across every person -- read-only,
-no reply-from-cabinet here. Quoted replies are already stripped before a
-message is stored (see outreach.reply_text); the CAN-SPAM footer
+"""Stage 5.10: the owner's unified Conversations tab across every person --
+read-only, no reply-from-cabinet here. Quoted replies are already stripped
+before a message is stored (see outreach.reply_text); the CAN-SPAM footer
 outreach.deliver appends to an outgoing body is stripped here, for
 display only."""
 from urllib.parse import quote
@@ -24,7 +24,8 @@ def _label(row):
 
 
 def dialogues(settings, business_id, query=''):
-    """Newest-activity-first list of every person who has at least one message."""
+    """List of every person who has at least one message, most-recently-opened dialogue
+    first; a dialogue never opened yet sorts by its last message instead."""
     with connect(settings.db_path) as db:
         rows = db.execute(
             "SELECT p.id,p.company,p.name,p.email,p.website,"
@@ -33,7 +34,7 @@ def dialogues(settings, business_id, query=''):
             " (SELECT count(*) FROM messages WHERE person_id=p.id AND direction='in' AND seen_at IS NULL) AS unread"
             " FROM people p WHERE p.business_id=?"
             " AND EXISTS (SELECT 1 FROM messages WHERE person_id=p.id)"
-            " ORDER BY last_at DESC", (business_id,)).fetchall()
+            " ORDER BY COALESCE(p.messages_opened_at, last_at) DESC", (business_id,)).fetchall()
     needle = (query or '').strip().casefold()
     out = []
     for row in rows:
@@ -56,21 +57,37 @@ def unread_count(settings, business_id):
     return row[0]
 
 
+def _gmail_url(thread_id):
+    return 'https://mail.google.com/mail/u/0/#all/' + quote(thread_id)
+
+
 def _mailbox_url(messages):
     """Gmail (its thread id) first, else a stored Outlook webLink -- either
     works from any message in the thread, since they share one conversation.
     None for IMAP/SMTP or a thread with no id yet: the caller shows a hint
-    instead of a button."""
+    instead of a link."""
     for message in messages:
         if message.get('gmail_thread_id'):
-            return 'https://mail.google.com/mail/u/0/#all/' + quote(message['gmail_thread_id'])
+            return _gmail_url(message['gmail_thread_id'])
     for message in messages:
         if message.get('web_link'):
             return message['web_link']
     return None
 
 
+def _message_url(message, fallback):
+    """The letter this one message lives in, in the owner's mailbox -- its own
+    link if it has one, else whatever link the rest of the thread offers."""
+    if message.get('gmail_thread_id'):
+        return _gmail_url(message['gmail_thread_id'])
+    if message.get('web_link'):
+        return message['web_link']
+    return fallback
+
+
 def thread(settings, business_id, person_id):
+    """Also records this as the dialogue's most recent open, for dialogues() to sort by,
+    and marks its inbound messages seen."""
     with connect(settings.db_path) as db:
         person = db.execute('SELECT * FROM people WHERE business_id=? AND id=?',
                             (business_id, person_id)).fetchone()
@@ -80,10 +97,13 @@ def thread(settings, business_id, person_id):
             'SELECT * FROM messages WHERE person_id=? ORDER BY created_at,id', (person_id,))]
         db.execute("UPDATE messages SET seen_at=? WHERE person_id=? AND direction='in' AND seen_at IS NULL",
                    (now(), person_id))
-    messages = [{**row, 'body': strip_footer(row['body'])} for row in rows]
+        db.execute('UPDATE people SET messages_opened_at=? WHERE id=?', (now(), person_id))
+    mailbox_url = _mailbox_url(rows)
+    messages = [{**row, 'body': strip_footer(row['body']), 'mailbox_url': _message_url(row, mailbox_url)}
+                for row in rows]
     return {
         'person': {'id': person['id'], 'company': _label(person), 'name': person['name'],
                    'email': people_card.shown_email(person['email'])},
         'messages': messages,
-        'mailbox_url': _mailbox_url(rows),
+        'mailbox_url': mailbox_url,
     }

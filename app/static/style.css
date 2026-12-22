@@ -232,6 +232,7 @@ body:has(.app-header) main{padding-top:24px}
 .pager-off{color:var(--muted);opacity:.6}
 .pager-where{color:var(--muted)}
 #person-pane{width:min(360px,100%);flex-shrink:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px;min-height:280px;overflow-wrap:anywhere}
+#person-pane:empty{display:none;width:0;min-height:0;padding:0;border:0}
 #person-pane h2,.person h2{font-size:32px;line-height:1;margin-bottom:8px}
 .person h3{margin:18px 0 8px;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
 blockquote{margin:12px 0;padding:14px;background:var(--inset);border-radius:6px;border:0;color:var(--text)}
@@ -473,18 +474,27 @@ button.card{appearance:none;width:100%;text-align:left;font:inherit;cursor:point
 .popover-status{display:inline-block;padding:2px 10px;border-radius:999px;background:var(--inset);font-size:12px;font-weight:600;margin:4px 0}
 .popover-actions{display:flex;gap:12px;margin-top:14px}
 
-/* Stage 5.9: nav unread badge + Messages list/thread */
+/* Stage 5.10: nav unread badge + the Conversations tab (list left, chat right) */
 .nav-badge,.badge-new{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:11px;font-weight:700;line-height:1.6}
+.conversations-page{max-width:1100px;margin:0 auto}
+.conversations-layout{display:flex;gap:24px;align-items:flex-start;min-width:0}
+.conversations-list-pane{width:min(340px,100%);flex-shrink:0}
+.conversations-thread-pane{flex:1;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
+.conversations-thread-pane:empty{display:none}
+@media(max-width:1050px){.conversations-layout{flex-direction:column}.conversations-list-pane{width:100%}}
 .message-search{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:16px 0}
 .dialogue-list{list-style:none;margin:16px 0;padding:0;display:flex;flex-direction:column;gap:8px}
 .dialogue-row a{display:block;padding:14px 16px;border:1px solid var(--line);border-radius:8px;color:inherit;text-decoration:none}
 .dialogue-row.unread a{border-color:var(--accent);background:var(--inset)}
+.dialogue-row.active a{background:var(--inset);border-color:var(--text)}
 .dialogue-contact{color:var(--muted);font-weight:400}
 .dialogue-preview{margin:6px 0 4px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dialogue-row time{font-size:12px;color:var(--muted)}
-.chat-thread{display:flex;flex-direction:column;gap:10px;margin:20px 0}
+.chat-thread{display:flex;flex-direction:column;gap:10px;margin:0}
 .chat-thread .message{max-width:72%;margin-top:0}
 .chat-thread .message.out{align-self:flex-end;background:var(--accent);color:var(--on-accent)}
 .chat-thread .message.in{align-self:flex-start}
 .chat-thread .message time{display:block;font-size:11px;margin-top:6px;opacity:.7}
+a.message{cursor:pointer;text-decoration:none;color:inherit;display:flex;flex-direction:column}
+a.message:hover{border-color:var(--muted)}
 .message-subject{font-weight:700;margin:0 0 4px}

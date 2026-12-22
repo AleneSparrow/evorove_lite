@@ -140,8 +140,7 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
                 tops: columns.map((column) => column.getBoundingClientRect().top),
                 overflowX: getComputedStyle(board).overflowX,
                 snap: getComputedStyle(board).scrollSnapType,
-                paneTop: pane.getBoundingClientRect().top,
-                boardBottom: board.getBoundingClientRect().bottom,
+                paneDisplay: getComputedStyle(pane).display,
                 scrollWidth: document.documentElement.scrollWidth,
                 innerWidth: window.innerWidth,
                 flexWrap: getComputedStyle(nav).flexWrap,
@@ -156,7 +155,7 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
             assert max(phone['tops']) - min(phone['tops']) < 2
             assert phone['overflowX'] == 'auto'
             assert 'x' in phone['snap']
-            assert phone['paneTop'] >= phone['boardBottom'] - 1
+            assert phone['paneDisplay'] == 'none'  # no person selected: the old filler panel is gone
             assert phone['scrollWidth'] == phone['innerWidth']
             assert phone['flexWrap'] == 'nowrap'
             assert max(phone['linkTops']) - min(phone['linkTops']) < 2
