@@ -683,6 +683,24 @@ body.cabinet .cabinet-toggle.on{background:var(--text)}
 .cabinet-toggle span{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--muted)}
 .cabinet-toggle.on span{left:21px;background:var(--bg)}
 .cabinet-danger{color:var(--accent)}
+
+/* CRM board (2026-12): same board.html/columns.html structure, all stages one
+   neutral color -- no per-stage accent. */
+.cabinet-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:0 0 20px}
+.cabinet-kpi{padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.cabinet-kpi .v{font-family:'Barlow Condensed',sans-serif;font-weight:600;font-size:44px;line-height:1;color:var(--text)}
+.cabinet-kpi .note{font-size:12px;color:var(--muted)}
+.cabinet-crm-head{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:20px}
+.cabinet-crm-search{display:flex;align-items:center;gap:8px;padding:0 12px;height:40px;min-width:240px;background:var(--card2);border-radius:8px}
+.cabinet-crm-search input{background:transparent;border:0;outline:none;color:var(--text);font:inherit;font-size:14px;width:100%}
+body.cabinet .board{background:transparent}
+body.cabinet .column{background:linear-gradient(180deg,var(--card2),var(--card));border:0;border-radius:10px;box-shadow:inset 0 1px 0 rgba(243,234,215,.05),0 10px 30px rgba(0,0,0,.35)}
+body.cabinet .column h2{color:var(--text)}
+body.cabinet .column:last-child h2{color:var(--text)}
+body.cabinet .count{color:var(--muted);font-weight:700}
+body.cabinet .lead-list a:hover,body.cabinet .person-link:hover{color:var(--text);background:var(--field);border-radius:8px}
+body.cabinet .person-popover{background:var(--chip);border:0;box-shadow:0 24px 60px rgba(0,0,0,.7)}
+.cabinet-quote{border-left:2px solid #4e4a43;padding:2px 0 2px 12px;font-size:13px;line-height:19px;color:#c9c0ad}
 @media(max-width:860px){
   .cabinet-subnav{position:static;max-width:none;flex-direction:row;flex-wrap:wrap}
   .cabinet-settings-main{max-width:none}

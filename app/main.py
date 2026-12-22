@@ -463,12 +463,13 @@ def create_app(settings=None, *, scheduler_enabled=True):
         business = board.business(s, bid)
         trial = billing.trial_view(business, s)
         return render(request, 'board.html', **board.sidebar(s, bid, user), columns=board.columns(s, bid),
-                      kpis=board.crm_kpis(s, bid), search_text=board.search_text(business),
+                      stages=board.STAGES, kpis=board.crm_kpis(s, bid), search_text=board.search_text(business),
+                      crm_subheading=board.crm_subheading(business),
                       entitled=billing.entitled(business, settings=s),
                       last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s),
                       trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
                       trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
-                      ai_ready=keys.available(s, bid), search_ready=bool(board.search_text(business)))
+                      search_ready=bool(board.search_text(business)))
 
     @app.post('/app/people/{person_id}/stage')
     async def move_person_stage(request: Request, person_id: str):
@@ -476,7 +477,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         await run_in_threadpool(board.move_stage, s, user['business_id'], person_id, fields.get('stage', ''))
-        return render(request, 'columns.html', columns=board.columns(s, user['business_id']))
+        return render(request, 'columns.html', columns=board.columns(s, user['business_id']), stages=board.STAGES)
 
     @app.get('/app/people/{person_id}')
     def person_detail(request: Request, person_id: str):
@@ -550,7 +551,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
     def board_columns(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'columns.html', columns=board.columns(s, user['business_id']))
+        return render(request, 'columns.html', columns=board.columns(s, user['business_id']), stages=board.STAGES)
 
     @app.get('/app/stage/{stage}')
     def stage_table_page(request: Request, stage: str):

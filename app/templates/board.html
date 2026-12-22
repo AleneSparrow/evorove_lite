@@ -1,11 +1,19 @@
-{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block content %}
-<div class="page-heading"><div><p class="eyebrow hot">Your sales board</p><h1>{{ business.name }}</h1><p class="muted">Plan: {{ business.plan or 'none' }} · Outreach {{ 'paused' if business.outreach_paused else 'active' }}</p></div><a class="button secondary" href="/app/settings">Business settings</a></div>
-{% if entitled and trial_days_left is defined and trial_days_left is not none %}<p class="trial-banner">Trial: {{ trial_days_left }} days left</p>{% endif %}
-{% if trial_limit_reached|default(false) %}<p class="trial-banner">Trial limit reached. Your plan starts on {{ trial_plan_starts }}.</p>{% endif %}
-{% if not ai_ready %}<p class="ai-banner" role="status">Add your Anthropic API key in Settings to start. <a href="/app/settings">Open Settings</a></p>{% endif %}
-<div class="hero-action">{% if can_search %}{% if not trial_search_blocked|default(false) %}{% if search_ready %}<form method="post" action="/app/find-people" hx-post="/app/find-people" hx-target="#search-status" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="ev-btn-primary hero-cta">Find people</button></form>{% else %}<a class="hero-hint" href="/app/settings">Choose your niche and keywords &rarr; Settings</a>{% endif %}{% endif %}{% include 'search_status.html' %}{% else %}<p class="plan-notice hero-notice">Lead search is in Pro · <a href="/app/billing">Upgrade</a></p>{% endif %}</div>
-<div class="toolbar"><a href="/app/base">Add contacts</a><a href="/app/search-preview">Preview search</a></div>
+{% extends 'app_frame.html' %}{% block title %}CRM{% endblock %}{% block content %}
+<div class="cabinet-crm-head">
+<div style="display:flex;flex-direction:column;gap:6px;margin-right:auto"><h1>CRM</h1>{% if crm_subheading %}<span class="mut" style="font-size:13px">{{ crm_subheading }}</span>{% endif %}</div>
+<form method="get" action="/app/base" class="card cabinet-crm-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#958f83" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input type="text" name="q" placeholder="Search companies or people" maxlength="200"></form>
+<a href="/app/base?add=1" class="secondary">Add contact</a>
+{% if can_search %}{% if not trial_search_blocked|default(false) %}{% if search_ready %}<form method="post" action="/app/find-people" hx-post="/app/find-people" hx-target="#search-status" hx-swap="outerHTML"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Find leads</button></form>{% else %}<a href="/app/settings">Choose your niche and keywords</a>{% endif %}{% endif %}{% else %}<a class="secondary" href="/app/billing">Lead search is in Pro</a>{% endif %}
+</div>
+{% include 'search_status.html' %}
+
+{% if trial_days_left is defined and trial_days_left is not none %}<p role="status">Trial: {{ trial_days_left }} days left</p>{% endif %}
+{% if trial_limit_reached|default(false) %}<p role="status">Trial limit reached. Your plan starts on {{ trial_plan_starts }}.</p>{% endif %}
+
+<div class="cabinet-kpis">{% for k in kpis %}<div class="card cabinet-kpi"><span class="cabinet-lab">{{ k.label }}</span><span class="v">{{ k.value }}</span><span class="note">{{ k.note }}</span></div>{% endfor %}</div>
+
 {% include 'columns.html' %}
-{% if entitled and business.subscription_status == 'cancelled' %}<section class="plans"><h2>Subscription ends {{ business.subscription_ends_at[:10] }}</h2><form method="post" action="/billing/portal"><input type="hidden" name="csrf" value="{{ csrf }}"><button>Manage subscription</button></form></section>{% elif not entitled %}<section class="plans pay-banner" role="status"><h2>Subscribe to keep the agent running</h2><p>The agent is paused. Your data is kept. Subscribe to turn outreach back on.</p>{% include 'pay_actions.html' %}</section>{% endif %}
-<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Log out</button></form>
+
+{% if entitled and business.subscription_status == 'cancelled' %}<section class="card cabinet-sec"><h2>Subscription ends {{ business.subscription_ends_at[:10] }}</h2><form method="post" action="/billing/portal"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Manage subscription</button></form></section>{% elif not entitled %}<section class="card cabinet-sec" role="status"><h2>Subscribe to keep the agent running</h2><p class="mut">The agent is paused. Your data is kept. Subscribe to turn outreach back on.</p>{% include 'pay_actions.html' %}</section>{% endif %}
+<p class="mut" style="font-size:12px;margin-top:8px"><a href="/dashboard">Results</a> &middot; <a href="/app/metrics">Metrics</a></p>
 {% endblock %}

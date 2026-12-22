@@ -125,6 +125,16 @@ def sidebar(settings, business_id, user=None):
     }
 
 
+def crm_subheading(business):
+    """The CRM header's "niche, region" line -- whatever of the two the owner
+    has actually set; empty when neither is."""
+    from . import business_setup
+    row = dict(business)
+    chosen = business_setup.niche(row.get('niche')) if row.get('niche') else None
+    parts = [part for part in (chosen['label'] if chosen else '', (row.get('service_area') or '').strip()) if part]
+    return ', '.join(parts)
+
+
 def crm_kpis(settings, business_id, current=None):
     """The CRM header's four numbers: real counts, each with a plain-word caption."""
     current = current or datetime.now(timezone.utc)
