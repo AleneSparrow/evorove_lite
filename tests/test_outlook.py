@@ -111,10 +111,11 @@ def business_row(settings):
 
 def test_outlook_button_only_when_microsoft_keys_are_set(client, settings):
     signup(client)
-    assert 'Connect Outlook / Microsoft 365' not in client.get('/app/settings').text
+    email_block = client.get('/app/settings').text.split('id="your-mailbox"')[1].split('<b>Calendar</b>')[0]
+    assert '>Outlook<' not in email_block
     enable_microsoft(settings)
     page = client.get('/app/settings').text
-    assert 'action="/app/settings/outlook/connect"' in page and 'Connect Outlook / Microsoft 365' in page
+    assert 'action="/app/settings/outlook/connect"' in page and '>Outlook<' in page
 
 
 def test_connect_redirects_to_common_tenant_with_mail_scopes_and_pkce(client, settings):
@@ -154,7 +155,7 @@ def test_callback_stores_encrypted_refresh_token_and_shows_connected(client, set
     assert decrypt_secret(settings, row['outlook_refresh_token_enc'], outlook.REFRESH_PURPOSE) == 'ms-refresh'
     assert row['mailbox_generation'] == 1
     page = client.get('/app/settings').text
-    assert 'Sending from <strong>sales@contoso.example</strong> · Connected' in page
+    assert 'Connected: sales@contoso.example' in page
     assert 'action="/app/settings/outlook/disconnect"' in page
     assert row['outlook_refresh_token_enc'] not in page
 
@@ -185,7 +186,7 @@ def test_disconnect_clears_outlook(client, settings, monkeypatch):
     row = business_row(settings)
     assert row['outlook_status'] is None and row['outlook_refresh_token_enc'] is None
     assert row['mailbox_generation'] == 2
-    assert 'Connect Outlook / Microsoft 365' in client.get('/app/settings').text
+    assert '>Outlook<' in client.get('/app/settings').text
 
 
 # --- send and read -------------------------------------------------------------------

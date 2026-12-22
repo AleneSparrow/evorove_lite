@@ -179,9 +179,9 @@ def test_other_email_detects_provider_checks_and_saves(client, settings, mail_ok
     assert (row['smtp_host'], row['smtp_port'], row['smtp_user']) == (*smtp, login)
     assert (row['imap_host'], row['imap_port'], row['imap_user']) == (*imap, login)
     page = client.get('/app/settings').text
-    assert f'Sending from <strong>{login}</strong> · Connected' in page
+    assert f'Connected: {login}' in page
     assert 'action="/app/settings/other-email/disconnect"' in page
-    assert 'Connect Gmail</button>' not in page
+    assert '>Gmail<' not in page
 
 
 @pytest.mark.parametrize('address,message', [
@@ -260,16 +260,26 @@ def test_other_email_disconnect_clears_the_mailbox(client, settings, mail_ok):
     assert all(row[key] is None for key in ('smtp_host', 'smtp_port', 'smtp_user', 'smtp_password_enc',
                                             'imap_host', 'imap_port', 'imap_user', 'imap_password_enc'))
     assert row['mailbox_generation'] == generation + 1
-    assert 'Connect Gmail</button>' in client.get('/app/settings').text
+    assert '>Gmail<' in client.get('/app/settings').text
 
 
 def test_sender_name_and_company_contacts_save(client, settings):
     signup(client)
     assert save(client, sender_name='Ana at Acme', company_phone='+1 (512) 555-0100',
-                company_email='hello@acme.example', company_website='acme.example').status_code == 303
+                company_website='acme.example').status_code == 303
     row = business(settings)
-    assert (row['sender_name'], row['company_phone'], row['company_email'], row['company_website']) == (
-        'Ana at Acme', '+1 (512) 555-0100', 'hello@acme.example', 'https://acme.example')
+    assert (row['sender_name'], row['company_phone'], row['company_website']) == (
+        'Ana at Acme', '+1 (512) 555-0100', 'https://acme.example')
+
+
+def test_company_name_saves_and_an_unrelated_save_leaves_it_alone(client, settings):
+    # 2026-12 redesign: "Company name" is a new editable field over businesses.name.
+    signup(client)
+    assert save(client, name='Lone Star Cleaning Co').status_code == 303
+    assert business(settings)['name'] == 'Lone Star Cleaning Co'
+    assert save(client, sender_name='Ana').status_code == 303
+    assert business(settings)['name'] == 'Lone Star Cleaning Co'
+    assert save(client, name='').status_code == 400
 
 
 # --- pricing rule + service area ---------------------------------------------------------
@@ -281,8 +291,6 @@ def test_pricing_rule_and_service_area_save(client, settings):
     row = business(settings)
     assert json.loads(row['price_rule']) == {'unit': 'sq_ft', 'price_per_unit': 0.12, 'minimum': 50.0}
     assert row['service_area'] == 'Austin metro, including Round Rock'
-    page = client.get('/app/settings').text
-    assert 'value="0.12"' in page and 'Austin metro' in page
 
 
 def test_pricing_rule_clears_when_left_blank(client, settings):
@@ -293,6 +301,19 @@ def test_pricing_rule_clears_when_left_blank(client, settings):
     row = business(settings)
     assert row['price_rule'] is None
     assert row['service_area'] is None
+
+
+def test_an_unrelated_save_leaves_price_rule_and_service_area_alone(client, settings):
+    # 2026-12 redesign: Settings no longer has Pricing & service area fields, so
+    # saving any other part of the shared form must never touch either column.
+    signup(client)
+    save(client, price_rule_unit='hour', price_rule_amount='40', service_area='Austin metro')
+    before = business(settings)
+    assert before['price_rule'] is not None and before['service_area'] == 'Austin metro'
+    assert save(client, sender_name='Ana').status_code == 303
+    after = business(settings)
+    assert after['price_rule'] == before['price_rule']
+    assert after['service_area'] == 'Austin metro'
 
 
 @pytest.mark.parametrize('fields,message', [
@@ -355,35 +376,36 @@ def test_help_me_write_fills_the_textarea_and_saves_nothing(client, settings, mo
     assert business(settings)['welcome_email'] == 'Old saved text'
 
 
-def test_help_me_write_is_disabled_without_an_ai_key(client, settings, monkeypatch):
-    signup(client)
-    monkeypatch.setattr('app.llm.ask', lambda *a, **k: pytest.fail('no model call without a key'))
-    page = client.get('/app/settings').text
-    button = page.split('class="secondary help-write"')[1].split('>')[0]
-    assert 'disabled' in button
-    assert 'Add your Anthropic API key in Settings' in page
-    response = form(client, '/app/settings', '/app/settings/welcome-draft', welcome_email='x')
-    assert response.status_code == 400
-
-
 # --- Agent on / off --------------------------------------------------------------------
 
 def test_agent_switch_changes_outreach_paused(client, settings):
+    # The toggle now lives in the sidebar card (app_frame.html), shown on every
+    # cabinet page, not just Settings.
     signup(client)
     assert business(settings)['outreach_paused'] == 1
     page = client.get('/app/settings').text
     assert 'role="switch" aria-checked="false"' in page
-    assert 'Paused: nothing is sent and replies are not answered.' in page
     save(client)
     assert form(client, '/app/settings', '/app/settings/agent', agent='on').status_code == 303
     assert business(settings)['outreach_paused'] == 0
     page = client.get('/app/settings').text
-    assert 'role="switch" aria-checked="true"' in page and 'Paused:' not in page
+    assert 'role="switch" aria-checked="true"' in page
     assert form(client, '/app/settings', '/app/settings/agent', agent='off').status_code == 303
     assert business(settings)['outreach_paused'] == 1
     assert form(client, '/app/settings', '/app/settings/agent', agent='maybe').status_code == 400
     # The CSRF token is required.
     assert client.post('/app/settings/agent', data={'agent': 'on'}).status_code == 403
+
+
+def test_agent_switch_redirects_back_to_where_it_was_submitted_from(client, settings):
+    signup(client)
+    save(client)
+    response = form(client, '/app/base', '/app/settings/agent', agent='on', next='/app/base')
+    assert response.status_code == 303 and response.headers['location'].startswith('/app/base')
+    # An off-site or scheme-qualified next is never followed.
+    for bad_next in ('//evil.example', 'https://evil.example/x', 'not-a-path'):
+        response = form(client, '/app/base', '/app/settings/agent', agent='off', next=bad_next)
+        assert response.headers['location'].startswith('/app/settings')
 
 
 def test_agent_cannot_turn_on_without_a_mailing_address(client, settings):

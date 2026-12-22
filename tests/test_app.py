@@ -107,25 +107,26 @@ def test_owner_can_confirm_manual_payment(client, settings, monkeypatch):
 def test_settings_page_has_business_setup_without_removed_fields(client):
     signup(client)
     page = client.get('/app/settings').text
-    block = page.split('id="business-setup"')[1].split('class="widget-form"')[0]
-    order = [block.index(text) for text in ('Niche and search', 'Your mailbox', 'Welcome email',
-                                            'Company contacts', '>Save settings</button>')]
+    order = [page.index(text) for text in ('id="company"', 'id="industry"', 'id="mail"', 'id="first"', 'id="docs"')]
     assert order == sorted(order)
-    assert page.count('Connect Gmail</button>') == 1
-    assert '<summary>Other email</summary>' in page and 'How to get an app password' in page
-    assert 'Connect Outlook' not in page and 'coming soon' not in page.lower()
+    assert page.count('>Gmail<') == 1
+    assert 'name="email"' in page and 'name="app_password"' in page and 'App password' in page
+    # 2026-12 redesign: the BYOK key UI, structured pricing/area, the old Account
+    # section and the "Back to board" links are gone from Settings.
     for removed in ('name="offer_text"', 'name="payment_link"', 'name="brief"', 'name="smtp_host"',
                     'name="smtp_port"', 'name="smtp_user"', 'name="smtp_password"', 'name="imap_host"',
                     'name="imap_port"', 'name="daily_cap"', 'name="quiet_start"', 'name="quiet_end"',
                     'name="outreach_paused"', 'Other email provider', 'App Password for Google Workspace',
-                    'Search brief', 'Offer text', 'Payment link', 'Daily cap', 'Quiet hours'):
+                    'Search brief', 'Offer text', 'Payment link', 'Daily cap', 'Quiet hours',
+                    'Anthropic API key', 'name="anthropic_api_key"', '/app/anthropic/keys',
+                    'name="price_rule_unit"', 'name="service_area"', 'Pricing &amp; service area',
+                    'Missing facts', 'id="account"', 'Back to board', 'name="company_email"'):
         assert removed not in page, removed
     # The rest of Settings is still there.
-    for kept in ('AI key', 'Anthropic API key', '/app/anthropic/keys', 'Chat on your website',
-                 'Calendar', 'id="account"'):
+    for kept in ('Chat on your website', 'Calendar', 'Documents', 'First email', 'Your company'):
         assert kept in page
-    assert 'Mailing address (required)' in page
-    assert 'Required by US law (CAN-SPAM) in every commercial email.' in page
+    assert 'name="postal_address"' in page
+    assert 'US law requires it in every email' in page
 
 
 def test_settings_validation_keeps_removed_values(client, settings):
@@ -148,7 +149,7 @@ def test_settings_validation_keeps_removed_values(client, settings):
     again = business(settings)
     assert (again['offer_text'], again['daily_cap'], again['outreach_paused'], again['smtp_host']) == (
         'Keep offer', 33, 0, 'smtp.example.com')
-    for patch in ({'postal_address': 'short'}, {'niche': 'not-a-niche'}, {'company_email': 'nope'},
+    for patch in ({'postal_address': 'short'}, {'niche': 'not-a-niche'},
                   {'company_phone': 'call me'}, {'company_website': 'javascript:alert(1)'},
                   {'welcome_email': 'x' * 3001}):
         assert form(client, '/app/settings', **(fields | patch)).status_code == 400, patch
