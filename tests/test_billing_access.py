@@ -65,10 +65,10 @@ def test_scheduler_does_not_run_for_an_ordinary_business_without_a_subscription(
     signup(client)
     bid = business(settings)['id']
     settings.values['CLIENT_ZERO_BUSINESS_ID'] = 'some-other-business'
+    moment = datetime(2026, 11, 3, 13, tzinfo=timezone.utc)
     with connect(settings.db_path) as db:
         db.execute("UPDATE businesses SET outreach_paused=0,brief='x',trial_ends_at=? WHERE id=?",
-                   ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), bid))
-    moment = datetime(2026, 11, 3, 13, tzinfo=timezone.utc)
+                   ((moment - timedelta(days=1)).isoformat(), bid))
     jobs = scheduler.Scheduler(settings)
     calls = []
     monkeypatch.setattr(jobs, 'dispatch', lambda bid, kind, since=None: calls.append((bid, kind)))

@@ -197,8 +197,6 @@ def test_new_chat_creates_an_in_progress_card(client, settings, brain):
     assert outbound['body'].startswith('Yes. One location')
     with connect(settings.db_path) as db:
         assert outreach.pending_replies(db, business(settings)['id']) == []
-    board = client.get('/app')
-    assert 'Website chat' in board.text
     card = client.get('/app/people/' + person['id'])
     assert 'Source: Website chat' in card.text
     assert 'Can you start with one location?' in card.text

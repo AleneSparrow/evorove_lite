@@ -148,7 +148,8 @@ def insert_owner(db, email, password_hash, name):
     created = now()
     db.execute("INSERT INTO businesses(id,name,created_at,plan,trial_ends_at) VALUES (?,?,?,?,?)",
                (business, name, created, "trial", trial_ends_at_from(created)))
-    db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)", (user, email, password_hash, business, "owner", created))
+    db.execute("INSERT INTO users(id,email,password_hash,business_id,role,created_at) VALUES (?,?,?,?,?,?)",
+               (user, email, password_hash, business, "owner", created))
     return user
 
 
@@ -259,6 +260,12 @@ def login(settings, email, password, ip):
         raise HTTPException(429, "Too many attempts. Try again in 15 minutes")
     with connect(settings.db_path) as db:
         user = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if not user:
+            # A confirmed second sign-in address (Account > Sign-in > Add another
+            # email) logs in to the same account as the primary address.
+            secondary = db.execute("SELECT user_id FROM user_emails WHERE email=?", (email,)).fetchone()
+            if secondary:
+                user = db.execute("SELECT * FROM users WHERE id=?", (secondary["user_id"],)).fetchone()
     # Equal Argon2 work for an unknown email; never reveal whether an account exists.
     stored = user["password_hash"] if user else HASHER.hash(secrets.token_urlsafe(24))
     legacy = stored.startswith(LEGACY_PBKDF2_PREFIX + "$")

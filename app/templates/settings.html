@@ -1,236 +1,170 @@
-{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block content %}
-<div class="narrow">
-<p class="eyebrow">Settings</p>
-<h1>Give the engine the facts.</h1>
+{% extends 'app_frame.html' %}{% block title %}Settings{% endblock %}{% block content %}
+<div class="cabinet-page-head"><div class="cabinet-page-sub"><h1>Settings</h1><span class="mut">Set this up once. The agent uses it to find leads and write to them.</span></div>{% include 'cabinet_avatar.html' %}</div>
+
 {% if request.query_params.get('saved') %}<p role="status">Settings saved.</p>{% endif %}
 {% if request.query_params.get('agent') == 'on' %}<p role="status">Agent is on.</p>{% elif request.query_params.get('agent') == 'off' %}<p role="status">Agent is off.</p>{% endif %}
 {% if request.query_params.get('gmail') == 'connected' %}<p role="status">Gmail connected.</p>{% endif %}
 {% if request.query_params.get('gmail') == 'disconnected' %}<p role="status">Gmail disconnected.</p>{% endif %}
 {% if request.query_params.get('gmail') == 'error' %}<p role="status">Gmail could not be connected. Try again.</p>{% endif %}
-{% if key_status == 'valid' %}<p role="status">Anthropic API key is valid.</p>{% elif key_status == 'invalid' %}<p role="status">That Anthropic API key is not valid.</p>{% elif key_status == 'credits_low' %}<p role="status">Anthropic says this key is out of credit. Add billing, then save the key again.</p>{% elif key_status == 'removed' %}<p role="status">Anthropic API key removed.</p>{% endif %}
-<fieldset><legend>AI key</legend>
-{% if platform_ai %}<p class="field-hint">This account uses Evorove’s Anthropic key. Client businesses bring their own.</p>
-{% else %}
-<p>AI usage this month: {{ ai_usage.tokens }} tokens, ~${{ ai_usage.usd_text }}</p>
-{% if ai_key and not replace_key %}
-<p class="key-status">Key · ••••{{ ai_key.last4 }} · <strong class="{% if ai_key.status == 'valid' %}key-valid{% else %}key-invalid{% endif %}">{% if ai_key.status == 'valid' %}Valid{% elif ai_key.status == 'credits_low' %}Out of credit{% else %}Invalid{% endif %}</strong></p>
-<div class="ai-actions"><a class="button secondary" href="/app/settings?replace=1">Replace</a>
-<form method="post" action="/app/settings/ai-key"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove"><button class="secondary" type="submit">Remove</button></form></div>
-{% else %}
-<form method="post" action="/app/settings/ai-key"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Anthropic API key<input type="password" name="anthropic_api_key" autocomplete="off" spellcheck="false"></label>
-<button type="submit">Save</button>{% if replace_key %} <a class="button secondary" href="/app/settings">Cancel</a>{% endif %}</form>
-<ol class="ai-steps">
-<li>Create an account at <a href="/app/anthropic/console">console.anthropic.com</a></li>
-<li>Open <a href="/app/anthropic/billing">Billing</a> and add credit</li>
-<li>Open <a href="/app/anthropic/keys">API Keys</a>, create a key, and paste it here</li>
-</ol>
-<p class="field-hint">Claude.ai login is not supported. Anthropic only allows API keys in other products.</p>
-{% endif %}{% endif %}
-</fieldset>
-<section id="business-setup" class="business-setup" aria-labelledby="business-setup-title">
-<div class="setup-head">
-<h2 id="business-setup-title">Business setup</h2>
-{% set agent_on = not business.outreach_paused %}
-<form method="post" action="/app/settings/agent" class="agent-switch"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="agent" value="{{ 'off' if agent_on else 'on' }}">
-<span class="agent-label" id="agent-label">Agent</span>
-<button type="submit" class="switch{% if agent_on %} is-on{% endif %}" role="switch" aria-checked="{{ 'true' if agent_on else 'false' }}" aria-labelledby="agent-label"{% if not agent_on %} aria-describedby="agent-hint"{% endif %}{% if not agent_on and not has_mailing_address %} disabled{% endif %}><span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span><span class="switch-text">{{ 'On' if agent_on else 'Off' }}</span></button>
-</form>
-</div>
-{% if not agent_on %}<p class="field-hint agent-hint" id="agent-hint">Paused: nothing is sent and replies are not answered.{% if not has_mailing_address %} <strong>Add your mailing address to start</strong>{% endif %}</p>{% endif %}
+{% if request.query_params.get('mailbox') == 'connected' %}<p role="status">Mailbox connected.</p>{% elif request.query_params.get('mailbox') == 'disconnected' %}<p role="status">Mailbox disconnected.</p>{% endif %}
+{% if request.query_params.get('outlook') == 'connected' %}<p role="status">Outlook connected.</p>{% elif request.query_params.get('outlook') == 'disconnected' %}<p role="status">Outlook disconnected.</p>{% elif request.query_params.get('outlook') == 'error' %}<p role="status">Outlook could not be connected. Try again.</p>{% endif %}
+{% if request.query_params.get('calendar') == 'connected' %}<p role="status">Google Calendar connected.</p>{% endif %}
+{% if calendar_notice %}<p role="status">{{ calendar_notice }}</p>{% endif %}
+{% if request.query_params.get('calendar') == 'disconnected' and not calendar_notice %}<p role="status">Calendar disconnected</p>{% endif %}
+{% set test_email = request.query_params.get('test_email') %}
+{% if test_email == 'sent' %}<p role="status">Test email sent to your login address.</p>{% elif test_email == 'empty' %}<p role="status">Write the email first.</p>{% elif test_email == 'no_mailbox' %}<p role="status">Connect a mailbox first.</p>{% elif test_email == 'error' %}<p role="status">Could not send the test email. Try again.</p>{% endif %}
+
 <form id="business-form" method="post" action="/app/settings"><input type="hidden" name="csrf" value="{{ csrf }}"></form>
 
-<fieldset class="setup-section" id="niche-and-search"><legend>Niche and search</legend>
-<label id="naics-label">Select your industry</label>
+<div class="cabinet-settings-cols">
+<nav class="cabinet-subnav" aria-label="Settings sections">
+<a href="#company">Your company</a><a href="#industry">Industry</a><a href="#mail">Email &amp; calendar</a><a href="#first">First email</a><a href="#docs">Documents</a>
+</nav>
+<div class="cabinet-settings-main">
+
+<section id="company" class="cabinet-sec card">
+<div class="cabinet-sec-head"><h2>Your company</h2><p>Shown at the bottom of every email the agent sends.</p></div>
+<div class="cabinet-two">
+<label class="cabinet-fld">Company name<input class="cabinet-inp" name="name" form="business-form" maxlength="200" value="{{ business.name or '' }}"></label>
+<label class="cabinet-fld">Sender name<input class="cabinet-inp" name="sender_name" form="business-form" maxlength="120" value="{{ business.sender_name or '' }}"></label>
+<label class="cabinet-fld">Website<input class="cabinet-inp" type="text" name="company_website" form="business-form" maxlength="500" inputmode="url" autocomplete="url" placeholder="https://" value="{{ business.company_website or '' }}"></label>
+<label class="cabinet-fld">Phone<input class="cabinet-inp" type="tel" name="company_phone" form="business-form" maxlength="40" autocomplete="tel" value="{{ business.company_phone or '' }}"></label>
+</div>
+<label class="cabinet-fld" for="mailing-address">Mailing address<input class="cabinet-inp" type="text" id="mailing-address" name="postal_address" form="business-form" minlength="10" maxlength="1000" aria-describedby="postal-hint" value="{{ business.postal_address or '' }}"><span class="cabinet-hint" id="postal-hint">US law requires it in every email. A PO box works.</span></label>
+</section>
+
+<section id="industry" class="cabinet-sec card">
+<div class="cabinet-sec-head"><h2>Industry</h2><p>The agent searches companies that match all three.</p></div>
+<label class="cabinet-fld" id="naics-label">Industry
 <div class="naics-picker" id="naics-picker">
-<button type="button" class="naics-trigger" id="naics-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="naics-panel" aria-labelledby="naics-label naics-trigger">{{ naics_label or 'Select your industry' }}</button>
+<button type="button" class="naics-trigger cabinet-inp u-text-left u-flex u-items-center u-justify-between" id="naics-trigger" aria-haspopup="true" aria-expanded="false" aria-controls="naics-panel" aria-labelledby="naics-label naics-trigger">{{ naics_label or 'Select your industry' }}</button>
 <div class="naics-panel" id="naics-panel" hidden>
-<input type="search" id="naics-search" placeholder="Search by name, e.g. “janitorial”" autocomplete="off" aria-label="Search industries">
+<input type="search" id="naics-search" class="cabinet-inp" placeholder="Search by name, e.g. &ldquo;janitorial&rdquo;" autocomplete="off" aria-label="Search industries">
 <div class="naics-results" id="naics-results" hidden></div>
 <div class="naics-browse" id="naics-browse"></div>
 </div>
 </div>
+<span class="cabinet-hint" id="naics-hint">{% if naics_parent and naics_parent != naics_label %}{{ naics_parent }}{% elif not naics_label %}Choose a sector, then drill down to a specific industry.{% endif %}</span>
+</label>
 <input type="hidden" id="naics-code" name="niche" form="business-form" value="{{ naics_code }}">
 <noscript><label>NAICS code (6 digits)<input type="text" name="niche_text" form="business-form" value="{{ naics_code }}" pattern="[0-9]{6}" maxlength="6"></label></noscript>
-<p class="field-hint" id="naics-hint">{% if naics_parent and naics_parent != naics_label %}{{ naics_parent }}{% elif not naics_label %}Choose a sector, then drill down to a specific industry.{% endif %}</p>
-<label for="lead-limit">Leads to find and process</label>
-<input type="number" id="lead-limit" name="lead_limit" form="business-form" min="1" max="{{ lead_max or 1 }}" step="1" inputmode="numeric" value="{{ business.lead_limit or '' }}"{% if not lead_max %} disabled{% endif %} aria-describedby="lead-hint">
-<p class="field-hint" id="lead-hint">{% if lead_max %}A whole number from 1 to {{ lead_max }}.{% else %}Lead search is included in Pro{% endif %}</p>
-<div class="keywords" id="keywords" data-min="{{ keyword_limits[0] }}" data-max="{{ keyword_limits[1] }}" data-limit="{{ keyword_limits[2] }}">
-<p class="keywords-label" id="keywords-label">Search keywords</p>
-<ul class="chips" id="keyword-chips" aria-labelledby="keywords-label">{% for word in keywords %}<li class="chip"><span>{{ word }}</span><button type="button" class="chip-remove" data-keyword="{{ word }}" aria-label="Remove {{ word }}">×</button></li>{% endfor %}<li class="chip-input-item"><div class="keyword-add-wrap"><input id="add-keyword" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done" placeholder="Type a keyword and press Enter" aria-label="Add a search keyword" role="combobox" aria-expanded="false" aria-controls="keyword-suggestions" aria-autocomplete="list"><ul class="keyword-suggestions" id="keyword-suggestions" hidden></ul></div></li></ul>
+
+<div class="cabinet-fld" id="keywords" data-min="{{ keyword_limits[0] }}" data-max="{{ keyword_limits[1] }}" data-limit="{{ keyword_limits[2] }}">
+<span id="keywords-label">Keywords</span>
+<ul class="chips cabinet-chip-row u-no-list u-m0" id="keyword-chips" aria-labelledby="keywords-label">{% for word in keywords %}<li class="chip cabinet-chip u-no-list"><span>{{ word }}</span><button type="button" class="chip-remove" data-keyword="{{ word }}" aria-label="Remove {{ word }}">×</button></li>{% endfor %}<li class="chip-input-item u-no-list"><input id="add-keyword" class="cabinet-chip-add" name="add_keyword" form="business-form" maxlength="{{ keyword_limits[1] }}" autocomplete="off" enterkeyhint="done" placeholder="Add a keyword" aria-label="Add a search keyword" role="combobox" aria-expanded="false" aria-controls="keyword-suggestions" aria-autocomplete="list"><ul class="keyword-suggestions" id="keyword-suggestions" hidden></ul></li></ul>
 <button type="submit" id="add-keyword-button" class="secondary" form="business-form">Add</button>
-<p class="field-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose an industry or add your own.</p>
+<p class="cabinet-hint chips-empty"{% if keywords %} hidden{% endif %}>No keywords yet. Choose an industry or add your own.</p>
 <input type="hidden" id="keywords-value" name="keywords" form="business-form" value="{{ keywords|join('\n') }}">
 <noscript><label>Search keywords, one per line<textarea name="keywords_text" form="business-form" rows="6">{{ keywords|join('\n') }}</textarea></label></noscript>
-<p class="field-hint" id="keyword-note" role="status">Up to {{ keyword_limits[2] }} keywords, {{ keyword_limits[0] }}–{{ keyword_limits[1] }} characters each.</p>
+<span class="cabinet-hint" id="keyword-note" role="status">Up to {{ keyword_limits[2] }} keywords, {{ keyword_limits[0] }}–{{ keyword_limits[1] }} characters each.</span>
 </div>
-</fieldset>
 
-<fieldset class="setup-section mailbox" id="your-mailbox"><legend>Your mailbox</legend>
-{% if request.query_params.get('mailbox') == 'connected' %}<p role="status">Mailbox connected.</p>{% elif request.query_params.get('mailbox') == 'disconnected' %}<p role="status">Mailbox disconnected.</p>{% endif %}
-{% if request.query_params.get('outlook') == 'connected' %}<p role="status">Outlook connected.</p>{% elif request.query_params.get('outlook') == 'disconnected' %}<p role="status">Outlook disconnected.</p>{% elif request.query_params.get('outlook') == 'error' %}<p role="status">Outlook could not be connected. Try again.</p>{% endif %}
-{% if mailbox.kind in ('gmail', 'other', 'outlook') %}
-<p class="mailbox-line">Sending from <strong>{{ mailbox.address }}</strong> · Connected</p>
+<label class="cabinet-fld u-maxw240" for="lead-limit">Leads to find and process<input class="cabinet-inp" id="lead-limit" type="number" name="lead_limit" form="business-form" min="1" max="{{ lead_max or 1 }}" step="1" inputmode="numeric" value="{{ business.lead_limit or '' }}"{% if not lead_max %} disabled{% endif %} aria-describedby="lead-hint"><span class="cabinet-hint" id="lead-hint">{% if lead_max %}A whole number from 1 to {{ lead_max }}.{% else %}Lead search is included in Pro{% endif %}</span></label>
+</section>
+
+<section id="mail" class="cabinet-sec card">
+<div class="cabinet-sec-head"><h2>Email &amp; calendar</h2><p>The agent writes from your mailbox and books meetings in your calendar.</p></div>
+
+<div class="cabinet-blk" id="your-mailbox">
+<div class="cabinet-blkh"><b>Email</b>
+<span class="cabinet-stat{% if mailbox.kind in ('gmail', 'outlook', 'other') %} on{% endif %}"><span class="cabinet-stat-dot"></span>{% if mailbox.kind in ('gmail', 'outlook', 'other') %}Connected: {{ mailbox.address }}{% elif mailbox.kind in ('gmail_reconnect', 'outlook_reconnect') %}Reconnect needed{% else %}Not connected{% endif %}</span>
+</div>
+<span class="cabinet-hint">Choose where your work email lives. You sign in on the provider&rsquo;s page, we never see your password.</span>
+
+{% if mailbox.kind in ('gmail', 'outlook', 'other') %}
+<div class="cabinet-providers"><span class="cabinet-provider on"><span class="cabinet-provider-logo"><img src="/static/img/providers/{{ 'gmail' if mailbox.kind == 'gmail' else 'outlook' if mailbox.kind == 'outlook' else 'other-mail' }}.svg" alt="" width="30" height="30"></span><span>{{ mailbox.address }}</span><span class="cabinet-provider-check">&check; Connected</span></span></div>
 <form method="post" action="{{ mailbox.disconnect }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Disconnect</button></form>
-{% elif mailbox.kind == 'gmail_reconnect' %}
-<p class="mailbox-address">{{ mailbox.address }}</p>
-<p class="mailbox-status mailbox-status-warn">Reconnect needed</p>
-<p class="field-hint">Google access was revoked or the token failed. Sending is paused until you connect again.</p>
+{% else %}
+{% if mailbox.kind == 'gmail_reconnect' %}<p class="cabinet-hint">{{ mailbox.address }} &mdash; Google access was revoked or the token failed. Sending is paused until you connect again.</p>
 <form method="post" action="/app/settings/gmail/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Gmail</button></form>
-{% elif mailbox.kind == 'outlook_reconnect' %}
-<p class="mailbox-address">{{ mailbox.address }}</p>
-<p class="mailbox-status mailbox-status-warn">Reconnect needed</p>
-<p class="field-hint">Microsoft access was revoked or the token failed. Sending is paused until you connect again.</p>
+{% elif mailbox.kind == 'outlook_reconnect' %}<p class="cabinet-hint">{{ mailbox.address }} &mdash; Microsoft access was revoked or the token failed. Sending is paused until you connect again.</p>
 {% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Outlook / Microsoft 365</button></form>{% endif %}
 {% else %}
-<div class="mailbox-connect">
-<form method="post" action="/app/settings/gmail/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">Connect Gmail</button></form>
-{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Connect Outlook / Microsoft 365</button></form>{% endif %}
-<details class="other-email"{% if mailbox_error %} open{% endif %}><summary>Other email</summary>
-{% if mailbox_error %}<p class="mailbox-error" role="alert">{{ mailbox_error }}</p>{% endif %}
-<form method="post" action="/app/settings/other-email" class="other-email-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Email address<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
-<label>App password<input type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+{% if mailbox_error %}<p class="cabinet-hint" role="alert">{{ mailbox_error }}</p>{% endif %}
+<div class="cabinet-providers">
+{% if google_configured %}<form method="post" action="/app/settings/gmail/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/gmail.svg" alt="" width="30" height="30"></span><span>Gmail</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/yahoo.svg" alt="" width="30" height="30"></span><span>Yahoo</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_smtp_host" value="smtp.mail.yahoo.com"><input type="hidden" name="other_smtp_port" value="587"><input type="hidden" name="other_imap_host" value="imap.mail.yahoo.com"><input type="hidden" name="other_imap_port" value="993">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: Yahoo &mdash; Settings &rarr; Security &rarr; App passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/icloud.svg" alt="" width="30" height="30"></span><span>iCloud</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_smtp_host" value="smtp.mail.me.com"><input type="hidden" name="other_smtp_port" value="587"><input type="hidden" name="other_imap_host" value="imap.mail.me.com"><input type="hidden" name="other_imap_port" value="993">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: iCloud &mdash; Settings &rarr; Security &rarr; App passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/zoho.svg" alt="" width="30" height="30"></span><span>Zoho</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_smtp_host" value="smtp.zoho.com"><input type="hidden" name="other_smtp_port" value="587"><input type="hidden" name="other_imap_host" value="imap.zoho.com"><input type="hidden" name="other_imap_port" value="993">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: Zoho &mdash; Settings &rarr; Security &rarr; App passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/other-mail.svg" alt="" width="28" height="28"></span><span>Other</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/other-email" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Email address<input class="cabinet-inp" type="email" name="email" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<label class="cabinet-fld">SMTP host<input class="cabinet-inp" name="other_smtp_host" autocomplete="off" required></label>
+<label class="cabinet-fld">SMTP port<input class="cabinet-inp" type="number" name="other_smtp_port" placeholder="587" autocomplete="off" required></label>
+<label class="cabinet-fld">IMAP host<input class="cabinet-inp" name="other_imap_host" autocomplete="off" required></label>
+<label class="cabinet-fld">IMAP port<input class="cabinet-inp" type="number" name="other_imap_port" placeholder="993" autocomplete="off" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Ask your email provider for SMTP/IMAP host, port and an app password.</span></div>
+</details>
+</div>
+{% endif %}
+{% endif %}
+</div>
+
+<div class="cabinet-divider"></div>
+
+<div class="cabinet-blk">
+<div class="cabinet-blkh"><b>Calendar</b>
+{% set cal_provider = business.calendar_provider or 'google' %}
+<span class="cabinet-stat{% if business.calendar_connected %} on{% endif %}"><span class="cabinet-stat-dot"></span>{% if business.calendar_connected %}Connected{% if cal_provider == 'google' and business.google_calendar_summary %}: {{ business.google_calendar_summary }}{% elif cal_provider == 'outlook' %}: {{ business.outlook_cal_address }}{% elif cal_provider == 'apple' %}: {{ business.apple_cal_address }}{% elif cal_provider == 'calendly' %}: Calendly{% endif %}{% else %}Not connected{% endif %}</span>
+</div>
+<span class="cabinet-hint">The agent offers free times from this calendar and adds booked meetings to it.</span>
+{% if not business.calendar_connected %}
+<div class="cabinet-providers">
+{% if google_configured %}<form method="post" action="/app/settings/calendar/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/google-calendar.svg" alt="" width="30" height="30"></span><span>Google</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+{% if outlook_configured %}<form method="post" action="/app/settings/outlook-calendar/connect" class="u-contents"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span></button></form>
+{% else %}<button type="button" class="cabinet-provider" data-unavailable><span class="cabinet-provider-logo"><img src="/static/img/providers/outlook.svg" alt="" width="30" height="30"></span><span>Outlook</span><span class="cabinet-hint provider-unavailable-msg" hidden>Not available yet</span></button>{% endif %}
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/apple.svg" alt="" width="30" height="30"></span><span>Apple</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/apple-calendar/connect" class="cabinet-two"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Apple ID<input class="cabinet-inp" type="email" name="apple_id" autocomplete="email" maxlength="254" required></label>
+<label class="cabinet-fld">App password<input class="cabinet-inp" type="password" name="app_password" autocomplete="new-password" maxlength="200" required></label>
+<button type="submit" class="u-grid-span">Connect</button>
+</form>
+<span class="cabinet-hint">Where to get an app password: Apple ID account page &rarr; Sign-In and Security &rarr; App-Specific Passwords.</span></div>
+</details>
+<details class="cabinet-provider-details"><summary class="cabinet-provider"><span class="cabinet-provider-logo"><img src="/static/img/providers/calendly.svg" alt="" width="30" height="30"></span><span>Calendly</span></summary>
+<div class="cabinet-provider-form"><form method="post" action="/app/settings/calendly/connect"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Personal access token<input class="cabinet-inp" type="password" name="token" autocomplete="off" maxlength="500" required></label>
 <button type="submit">Connect</button>
 </form>
-<details class="app-password-help"><summary>How to get an app password</summary>
-<ul><li>Yahoo: Settings → Security → App passwords</li><li>iCloud: Settings → Security → App passwords</li><li>Zoho: Settings → Security → App passwords</li></ul>
-</details>
+<span class="cabinet-hint">Where to get a token: Calendly &rarr; Integrations &amp; apps &rarr; API &amp; webhooks &rarr; Personal access tokens.</span></div>
 </details>
 </div>
-{% endif %}
-<label for="sender-name">Sender name</label>
-<input id="sender-name" name="sender_name" form="business-form" maxlength="120" value="{{ business.sender_name or '' }}" aria-describedby="sender-hint">
-<p class="field-hint" id="sender-hint">How you sign your emails.</p>
-</fieldset>
-
-<fieldset class="setup-section" id="welcome-email-section"><legend>Welcome email</legend>
-{% set welcome_text = business.welcome_email or '' %}{% include 'welcome_box.html' %}
-{% if ai_ready %}<button type="button" class="secondary help-write" hx-post="/app/settings/welcome-draft" hx-include="#welcome-email, #naics-code, #keywords-value, #business-form [name=csrf]" hx-target="#welcome-box" hx-swap="outerHTML">Help me write</button>
-{% else %}<button type="button" class="secondary help-write" disabled aria-describedby="help-write-hint">Help me write</button><p class="field-hint" id="help-write-hint">Add your Anthropic API key in Settings</p>{% endif %}
-</fieldset>
-
-<fieldset class="setup-section" id="pricing-and-area"><legend>Pricing &amp; service area</legend>
-<label for="price-unit">Pricing rule</label>
-<div class="price-rule-row">
-<select id="price-unit" name="price_rule_unit" form="business-form" aria-describedby="price-rule-hint">
-<option value=""{% if not price_rule %} selected{% endif %}>Not set</option>
-{% for value, label in price_units.items() %}<option value="{{ value }}"{% if price_rule and price_rule.unit == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-</select>
-<input type="number" step="0.01" min="0" id="price-amount" name="price_rule_amount" form="business-form" placeholder="Price" aria-label="Price per unit" value="{{ price_rule.price_per_unit if price_rule else '' }}">
-<input type="number" step="0.01" min="0" id="price-minimum" name="price_rule_minimum" form="business-form" placeholder="Minimum (optional)" aria-label="Minimum price, optional" value="{{ price_rule.minimum if price_rule and price_rule.minimum is defined else '' }}">
-</div>
-<p class="field-hint" id="price-rule-hint">Set this and the agent computes an exact quote itself from numbers the client gives (e.g. "3 offices, 5,000 sq ft each"). Leave it blank and a price question goes to you instead.</p>
-<label for="service-area">Service area</label>
-<textarea id="service-area" name="service_area" form="business-form" rows="2" maxlength="{{ 500 }}" aria-describedby="service-area-hint">{{ business.service_area or '' }}</textarea>
-<p class="field-hint" id="service-area-hint">Cities, states or a radius you actually cover, in your own words (e.g. "Austin metro, including Round Rock"). The agent answers with this when asked whether you serve an area.</p>
-</fieldset>
-
-<fieldset class="setup-section" id="company-contacts"><legend>Company contacts</legend>
-<label>Phone<input type="tel" name="company_phone" form="business-form" maxlength="40" autocomplete="tel" value="{{ business.company_phone or '' }}"></label>
-<label>Email<input type="email" name="company_email" form="business-form" maxlength="254" autocomplete="email" value="{{ business.company_email or '' }}"></label>
-<label>Website<input type="text" name="company_website" form="business-form" maxlength="500" inputmode="url" autocomplete="url" placeholder="https://" value="{{ business.company_website or '' }}"></label>
-<label for="mailing-address">Mailing address (required)</label>
-<textarea id="mailing-address" name="postal_address" form="business-form" rows="3" minlength="10" maxlength="1000" aria-describedby="postal-hint">{{ business.postal_address or '' }}</textarea>
-<p class="field-hint" id="postal-hint">Required by US law (CAN-SPAM) in every commercial email. A PO Box or a virtual mailbox works — it doesn't have to be your office.</p>
-</fieldset>
-
-<button type="submit" form="business-form" class="setup-save">Save settings</button>
-</section>
-
-<section id="your-materials" class="materials-section" aria-labelledby="your-materials-title">
-<h2 id="your-materials-title">Your materials</h2>
-<p class="field-hint">Upload a price list, your terms, or anything with real facts about your business. The agent reads it once and answers questions only from what it finds here — never a guess.</p>
-{% if material_error %}<p class="field-hint" role="alert">{{ material_error }}</p>{% endif %}
-
-<form method="post" action="/app/settings/materials/upload" enctype="multipart/form-data" class="materials-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label for="material-file">Upload a file (PDF, DOCX, XLSX, CSV, TXT or a price-list image, up to 10&nbsp;MB)</label>
-<div class="materials-form-row"><input type="file" id="material-file" name="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg" required><button type="submit" class="secondary">Upload</button></div>
-</form>
-
-<form method="post" action="/app/settings/materials/link" class="materials-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label for="material-link">Or add a link to a page on your site (pricing, FAQ, terms)</label>
-<div class="materials-form-row"><input type="url" id="material-link" name="url" placeholder="https://" maxlength="500" required><button type="submit" class="secondary">Add link</button></div>
-</form>
-
-{% if materials %}
-<div class="materials-list">
-<p class="field-hint">Uploaded so far</p>
-<ul>
-{% for m in materials %}<li><span>{{ m.filename or m.url }}{% if m.status == 'extracted' %} · {{ m.fact_count }} fact{{ '' if m.fact_count == 1 else 's' }}{% endif %}</span>
-{% if m.status == 'failed' %}<span class="material-status material-status-failed">{{ m.error }}</span>{% elif m.status != 'extracted' %}<span class="material-status">processing</span>{% endif %}</li>{% endfor %}
-</ul>
-</div>
-{% endif %}
-
-{% if company_facts %}
-<div class="facts-list">
-<p class="field-hint">What the agent knows</p>
-{% for f in company_facts %}
-<div class="fact-row">
-<span class="fact-category">{{ f.category_label }}<span class="fact-source">{{ f.source or 'Added manually' }}</span></span>
-<form method="post" action="/app/settings/facts/{{ f.id }}/update" class="fact-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<textarea name="answer" class="fact-text" maxlength="2000" rows="1" aria-label="Edit {{ f.category_label }}">{{ f.answer }}</textarea>
-<button type="submit" class="secondary fact-save" hidden>Save</button>
-</form>
-<button type="button" class="fact-delete" aria-label="Delete {{ f.category_label }}" title="Delete">×</button>
-<form method="post" action="/app/settings/facts/{{ f.id }}/delete" class="fact-delete-confirm" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
-<span class="field-hint">Delete this fact?</span><button type="submit" class="secondary">Yes, delete</button><button type="button" class="secondary fact-delete-cancel">Cancel</button>
-</form>
-</div>
-{% endfor %}
-</div>
-{% endif %}
-
-{% if missing_facts %}
-<div class="missing-facts">
-<p class="field-hint">Missing facts — a question came in that none of this answers yet</p>
-<ul>
-{% for mf in missing_facts %}<li>{{ mf.category_label }}{% if mf.asked_by %} — asked by {{ mf.asked_by }}{% endif %}{% if mf.asked_date %} · {{ mf.asked_date }}{% endif %}</li>{% endfor %}
-</ul>
-</div>
-{% endif %}
-</section>
-
-<form method="post" action="/app/settings" class="widget-form"><input type="hidden" name="csrf" value="{{ csrf }}">
-<fieldset id="chat-on-your-website"><legend>Chat on your website</legend>
-<p class="field-hint">Paste one line on your site. Evorove sells your offer to your visitors. No code settings.</p>
-<label>Embed code<textarea id="widget-snippet" readonly rows="3">{{ widget_snippet }}</textarea></label>
-<button type="button" id="copy-widget-code" class="secondary">Copy code</button>
-<ol class="install-steps">
-<li>Wix: Settings → Custom Code → Add to Body → paste → Apply.</li>
-<li>Squarespace: Settings → Developer Tools → Code Injection → Footer → paste.</li>
-<li>WordPress: Appearance → Theme File Editor, or a “Header and Footer” plugin → paste before &lt;/body&gt;.</li>
-<li>Shopify: Online Store → Themes → Edit code → theme.liquid → paste before &lt;/body&gt;.</li>
-<li>Webflow: Site Settings → Custom Code → Footer Code → paste → Publish.</li>
-<li>GoDaddy: Website Builder → Settings → Header/Footer code → Footer → paste.</li>
-</ol>
-<label>Allowed websites<textarea name="widget_sites" rows="4" placeholder="example.com">{{ business.widget_sites or '' }}</textarea></label>
-<p class="field-hint">One domain per line. Empty means the widget does not answer. Include the host visitors actually use, for example shop.example.com.</p>
-<label class="checkbox"><input type="checkbox" name="widget_enabled" {% if business.widget_enabled %}checked{% endif %}>Show the chat on allowed websites</label>
-<label class="checkbox"><input type="checkbox" name="widget_notify" {% if business.widget_notify %}checked{% endif %}>Email me when a visitor starts a chat</label>
-<label class="checkbox"><input type="checkbox" name="widget_chat_link" {% if business.widget_chat_link %}checked{% endif %}>Include a personal chat link in reply emails</label>
-<label>Accent color<input id="widget-accent" type="color" name="widget_accent" value="{{ business.widget_accent or '#ff4d1a' }}"></label>
-<div id="widget-preview" class="widget-preview" data-accent="{{ business.widget_accent or '#ff4d1a' }}">
-<div class="widget-preview-panel" aria-hidden="true"><p class="widget-preview-head">{{ business.sender_name or business.name or 'Chat' }}</p><p class="widget-preview-bubble">Ask anything about this offer — I answer right away.</p></div>
-<button type="button" class="widget-preview-launcher" tabindex="-1" aria-hidden="true">Chat</button>
-</div>
-</fieldset>
-<button>Save widget settings</button></form>
-<form method="post" action="/app/settings/widget-key"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reissue public key</button></form>
-<p class="field-hint">Reissuing stops the old embed line until you paste the new one.</p>
-<script src="/static/naics_picker.js" defer></script>
-<script src="/static/settings.js" defer></script>
-<section class="calendar-settings">
-<h2>Calendar</h2>
-{% if request.query_params.get('calendar') == 'connected' %}<p role="status">Google Calendar connected.</p>{% endif %}
-{% if calendar_notice %}<p role="status">{{ calendar_notice }}</p>{% endif %}
-{% if request.query_params.get('calendar') == 'disconnected' and not calendar_notice %}<p role="status">Calendar disconnected</p>{% endif %}
-{% if not google_configured %}<p>Google Calendar is not configured on this server.</p>
-{% elif not business.calendar_connected %}<p>Connect Google Calendar so Evorove can offer free times and book them.</p><a class="button" href="/app/settings/calendar/connect">Connect Google Calendar</a>
-{% else %}<p>Connected{% if business.google_calendar_summary %} · {{ business.google_calendar_summary }}{% endif %}.</p>
-<form method="post" action="/app/settings/calendar"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% elif cal_provider == 'calendly' %}
+<div class="cabinet-providers"><span class="cabinet-provider on"><span class="cabinet-provider-logo"><img src="/static/img/providers/calendly.svg" alt="" width="30" height="30"></span><span>Calendly</span><span class="cabinet-provider-check">&check; Connected</span></span></div>
+<p class="cabinet-hint">Calendly manages your availability. The agent shares your scheduling link instead of times.</p>
+<form method="post" action="/app/settings/calendar/disconnect"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Disconnect</button></form>
+{% else %}
+<div class="cabinet-providers"><span class="cabinet-provider on"><span class="cabinet-provider-logo"><img src="/static/img/providers/{{ 'outlook' if cal_provider == 'outlook' else 'apple' if cal_provider == 'apple' else 'google-calendar' }}.svg" alt="" width="30" height="30"></span><span>{{ 'Outlook' if cal_provider == 'outlook' else 'Apple' if cal_provider == 'apple' else 'Google' }}</span><span class="cabinet-provider-check">&check; Connected</span></span></div>
+<form method="post" action="/app/settings/calendar">
+<input type="hidden" name="csrf" value="{{ csrf }}">
 <fieldset><legend>When you work</legend>
 <p>Work days</p>
 <div class="day-picks">{% for i, label in weekdays %}<label class="checkbox"><input type="checkbox" name="day_{{ i }}" {% if i|string in work_days %}checked{% endif %}>{{ label }}</label>{% endfor %}</div>
@@ -246,21 +180,93 @@
 <button>Save calendar</button></form>
 <form method="post" action="/app/settings/calendar/disconnect"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Disconnect</button></form>
 {% endif %}
+</div>
 </section>
-<section id="account" class="account-signin">
-<h2>Account</h2>
-<p>Ways to sign in. At least one has to stay. Email and password stays as a backup. An account opened with Google or Microsoft can set a password from Forgot password.</p>
-{% if request.query_params.get('signin') == 'removed' %}<p role="status">Sign-in method removed.</p>{% endif %}
-<ul class="signin-list">
-{% for method in sign_in_methods %}
-<li class="signin-row"><span><strong>{{ method.label }}</strong> · {{ method.email }}</span>
-{% if method.removable %}<form method="post" action="/app/settings/sign-in/{{ method.provider }}/unlink"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">Unlink</button></form>{% elif method.provider != 'password' %}<span class="muted">Only way in</span>{% endif %}
-</li>
+
+<section id="first" class="cabinet-sec card">
+<div class="cabinet-sec-head"><h2>First email</h2><p>What a new lead receives first. The agent adapts it to each company.</p></div>
+{% set welcome_text = business.welcome_email or '' %}{% include 'welcome_box.html' %}
+<div class="u-flex u-gap8">
+<button type="button" class="secondary help-write" hx-post="/app/settings/welcome-draft" hx-include="#welcome-email, #naics-code, #keywords-value, #business-form [name=csrf]" hx-target="#welcome-box" hx-swap="outerHTML">Help me write</button>
+<button type="submit" form="business-form" formaction="/app/settings/welcome-test" formmethod="post" class="secondary">Send me a test</button>
+</div>
+</section>
+
+<section id="docs" class="cabinet-sec card">
+<div class="cabinet-sec-head"><h2>Documents</h2><p>Price lists, terms, brochures. The agent answers clients only from these.</p></div>
+{% if material_error %}<p class="cabinet-hint" role="alert">{{ material_error }}</p>{% endif %}
+<div class="cabinet-drop" id="materials-drop">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#958f83" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
+<div class="u-col u-gap2"><span class="u-strong">Drop files here</span><span class="cabinet-hint" id="materials-drop-hint">PDF, Word, Excel, CSV or images, up to 10&nbsp;MB</span></div>
+<form method="post" action="/app/settings/materials/upload" enctype="multipart/form-data" class="u-contents" id="materials-upload-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="file" id="materials-file" name="file" class="u-visually-hidden" accept=".pdf,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg" required>
+<label class="secondary u-h36 u-ml-auto" for="materials-file">Browse</label>
+<noscript><button type="submit" class="secondary u-h36">Upload</button></noscript>
+</form>
+<details><summary class="secondary u-h36">Add a link</summary>
+<form method="post" action="/app/settings/materials/link" class="u-mt10 u-flex u-gap8"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="url" class="cabinet-inp" name="url" placeholder="https://" maxlength="500" required><button type="submit" class="secondary">Add</button></form>
+</details>
+</div>
+{% if materials %}
+<div class="u-col u-gap2">
+{% for m in materials %}<div class="cabinet-doc-row"><span class="cabinet-doc-icon">{{ (m.filename or m.url).rsplit('.', 1)[-1][:4]|upper }}</span><div class="u-col"><span class="u-strong">{{ m.filename or m.url }}</span><span class="cabinet-hint">{% if m.status == 'extracted' %}{{ m.fact_count }} fact{{ '' if m.fact_count == 1 else 's' }} found{% elif m.status == 'failed' %}{{ m.error }}{% else %}processing{% endif %}</span></div>
+<form method="post" action="/app/settings/materials/{{ m.id }}/delete" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary u-h32">Remove</button></form>
+</div>{% endfor %}
+</div>
+{% endif %}
+{% if company_facts %}
+<div class="u-col u-gap2">
+<div class="cabinet-lab">What the agent learned from them</div>
+{% for f in company_facts %}
+<div class="cabinet-fact-row">
+<span class="cabinet-fact-key">{{ f.category_label }}<br><span class="cabinet-hint fact-source">{{ f.source or 'Added manually' }}</span></span>
+<form method="post" action="/app/settings/facts/{{ f.id }}/update" class="fact-form u-flex1"><input type="hidden" name="csrf" value="{{ csrf }}">
+<textarea name="answer" class="fact-text cabinet-inp" maxlength="2000" rows="1" aria-label="Edit {{ f.category_label }}">{{ f.answer }}</textarea>
+<button type="submit" class="secondary fact-save" hidden>Save</button>
+</form>
+<button type="button" class="fact-delete secondary" aria-label="Delete {{ f.category_label }}" title="Delete">×</button>
+<form method="post" action="/app/settings/facts/{{ f.id }}/delete" class="fact-delete-confirm" hidden><input type="hidden" name="csrf" value="{{ csrf }}">
+<span class="cabinet-hint">Delete this fact?</span><button type="submit" class="secondary">Yes, delete</button><button type="button" class="secondary fact-delete-cancel">Cancel</button>
+</form>
+</div>
 {% endfor %}
-</ul>
+</div>
+{% endif %}
 </section>
-<a href="/app">Back to board</a>
+
+<section id="chat-on-your-website" class="cabinet-sec card">
+<div class="cabinet-sec-head"><h2>Chat on your website</h2><p>Paste one line on your site. Evorove sells your offer to your visitors. No code settings.</p></div>
+<form method="post" action="/app/settings" class="widget-form"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label class="cabinet-fld">Embed code<textarea class="cabinet-inp" id="widget-snippet" readonly rows="3">{{ widget_snippet }}</textarea></label>
+<button type="button" id="copy-widget-code" class="secondary">Copy code</button>
+<ol class="install-steps">
+<li>Wix: Settings &rarr; Custom Code &rarr; Add to Body &rarr; paste &rarr; Apply.</li>
+<li>Squarespace: Settings &rarr; Developer Tools &rarr; Code Injection &rarr; Footer &rarr; paste.</li>
+<li>WordPress: Appearance &rarr; Theme File Editor, or a &ldquo;Header and Footer&rdquo; plugin &rarr; paste before &lt;/body&gt;.</li>
+<li>Shopify: Online Store &rarr; Themes &rarr; Edit code &rarr; theme.liquid &rarr; paste before &lt;/body&gt;.</li>
+<li>Webflow: Site Settings &rarr; Custom Code &rarr; Footer Code &rarr; paste &rarr; Publish.</li>
+<li>GoDaddy: Website Builder &rarr; Settings &rarr; Header/Footer code &rarr; Footer &rarr; paste.</li>
+</ol>
+<label class="cabinet-fld">Allowed websites<textarea class="cabinet-inp" name="widget_sites" rows="4" placeholder="example.com">{{ business.widget_sites or '' }}</textarea><span class="cabinet-hint">One domain per line. Empty means the widget does not answer. Include the host visitors actually use, for example shop.example.com.</span></label>
+<label class="checkbox"><input type="checkbox" name="widget_enabled" {% if business.widget_enabled %}checked{% endif %}>Show the chat on allowed websites</label>
+<label class="checkbox"><input type="checkbox" name="widget_notify" {% if business.widget_notify %}checked{% endif %}>Email me when a visitor starts a chat</label>
+<label class="checkbox"><input type="checkbox" name="widget_chat_link" {% if business.widget_chat_link %}checked{% endif %}>Include a personal chat link in reply emails</label>
+<label class="cabinet-fld">Accent color<input id="widget-accent" type="color" name="widget_accent" value="{{ business.widget_accent or '#ff4d1a' }}"></label>
+<div id="widget-preview" class="widget-preview" data-accent="{{ business.widget_accent or '#ff4d1a' }}">
+<div class="widget-preview-panel" aria-hidden="true"><p class="widget-preview-head">{{ business.sender_name or business.name or 'Chat' }}</p><p class="widget-preview-bubble">Ask anything about this offer — I answer right away.</p></div>
+<button type="button" class="widget-preview-launcher" tabindex="-1" aria-hidden="true">Chat</button>
 </div>
-<a href="/app">Back to board</a>
+<button class="btn pri">Save widget settings</button>
+</form>
+<div class="cabinet-divider"></div>
+<div class="cabinet-row"><div class="u-col u-gap2"><span class="u-strong">Public key</span><span class="cabinet-hint">Reissuing stops the old embed line until you paste the new one.</span></div>
+<form method="post" action="/app/settings/widget-key" class="u-ml-auto"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="secondary">Reissue public key</button></form>
 </div>
+</section>
+
+<button type="submit" form="business-form" class="btn pri cabinet-save-bar">Save changes</button>
+</div>
+</div>
+<script src="/static/naics_picker.js" defer></script>
+<script src="/static/settings.js" defer></script>
 {% endblock %}

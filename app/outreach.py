@@ -618,6 +618,8 @@ def _with_slots(body, move, business, person, settings, google, now_utc):
             return CALENDAR_HOLD
         if not slots:
             return body + '\n\nI do not have an open time in the next two weeks. Write back and I will check again.'
+        if len(slots) == 1 and 'link' in slots[0]:
+            return body + '\n\n' + slots[0]['label'] + '\n' + slots[0]['link']
         body = _apply_slot_choice(body, len(slots))
         lines = []
         for index, slot in enumerate(slots, 1):

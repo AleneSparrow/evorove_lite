@@ -1,5 +1,4 @@
-"""Bring-your-own Anthropic key: save, isolate, pause, usage, and never leak the secret."""
-import logging
+"""Provider keys: encryption, status tracking, usage, and the all-platform-key routing."""
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -9,7 +8,7 @@ import pytest
 from app import keys, llm, scheduler
 from app.db import connect, migrate, now
 from app.main import create_app
-from test_core import business, client, enable_ai, form, settings, signup
+from test_core import business, client, settings, signup
 from test_llm import Messages, status_error
 
 
@@ -88,40 +87,35 @@ def test_save_checks_and_remove(db, monkeypatch):
     monkeypatch.setattr(keys, 'verify_anthropic', lambda key: keys.VALID if key == SECRET_A else keys.INVALID)
     assert keys.save(s, 'biz-a', SECRET_A)['status'] == 'valid'
     assert keys.save(s, 'biz-a', SECRET_B)['status'] == 'invalid'
-    assert not keys.available(s, 'biz-a')
+    assert keys.available(s, 'biz-a')  # the platform key, not this row, now gates availability
     keys.remove(s, 'biz-a')
     assert keys.public_view(s, 'biz-a') is None
 
 
-def test_ask_uses_each_business_key_and_never_the_platform_key(db, monkeypatch):
+def test_ask_always_uses_the_platform_key_for_every_business(db, monkeypatch):
+    """2026-12 redesign: bring-your-own-key is gone. A stored per-business key
+    (left over from before, or written directly against the table) is never read."""
     s = settings_from_env()
     add_business(db, 'biz-a')
     add_business(db, 'biz-b')
     keys.store(s, 'biz-a', SECRET_A)
     keys.store(s, 'biz-b', SECRET_B)
+    assert keys.uses_platform(s, 'biz-a') and keys.uses_platform(s, 'biz-b')
     seen, _ = recording_client(monkeypatch)
     assert llm.ask('system', 'user', purpose='offer_reading', business_id='biz-a') == {'ok': True}
     assert llm.ask('system', 'user', purpose='offer_reading', business_id='biz-b') == {'ok': True}
-    assert seen == [SECRET_A, SECRET_B]
+    assert seen == [PLATFORM, PLATFORM]
+    assert keys.resolve(s, 'biz-a') == PLATFORM
 
 
-def test_client_zero_uses_env_key_even_if_a_row_exists(db, monkeypatch):
-    s = settings_from_env()
-    add_business(db, 'client-zero')
-    keys.store(s, 'client-zero', SECRET_A)
-    seen, _ = recording_client(monkeypatch)
-    llm.ask('system', 'user', purpose='offer_reading', business_id='client-zero')
-    assert seen == [PLATFORM]
-    assert keys.resolve(s, 'client-zero') == PLATFORM
-
-
-def test_401_pauses_and_emails_without_taking_down_the_scheduler(db, monkeypatch):
+def test_a_bad_platform_key_notifies_the_owner_and_never_updates_a_business_row(db, monkeypatch):
+    """With one shared key, a failure is a platform incident, not a per-business
+    one: no provider_keys row is touched, and every business stays `available`."""
     import anthropic
     s = settings_from_env()
     add_business(db, 'biz-a')
     add_business(db, 'biz-b')
     keys.store(s, 'biz-a', SECRET_A)
-    keys.store(s, 'biz-b', SECRET_B)
     with connect(db) as database:
         database.execute("UPDATE businesses SET plan='pro',subscription_status='active',outreach_paused=0")
     mailed = []
@@ -130,22 +124,17 @@ def test_401_pauses_and_emails_without_taking_down_the_scheduler(db, monkeypatch
     recording_client(monkeypatch, denied)
     with pytest.raises(keys.ProviderKeyError):
         llm.ask('system', 'user', purpose='offer_reading', business_id='biz-a')
-    assert keys.public_view(s, 'biz-a')['status'] == 'invalid'
-    assert not keys.available(s, 'biz-a')
-    assert keys.available(s, 'biz-b')
+    assert keys.public_view(s, 'biz-a')['status'] == 'valid'  # untouched: no per-business tracking any more
+    assert keys.available(s, 'biz-a') and keys.available(s, 'biz-b')
     assert mailed and mailed[0][1] == 'biz-a'
     dispatched = tick_dispatches(monkeypatch, s)
-    assert ('biz-b', 'search') in dispatched
-    assert all(bid != 'biz-a' for bid, kind in dispatched)
+    assert ('biz-a', 'search') in dispatched and ('biz-b', 'search') in dispatched
 
 
-def test_low_credits_pauses_and_emails_without_taking_down_the_scheduler(db, monkeypatch):
+def test_low_credits_is_classified_and_raises_credits_low(db, monkeypatch):
     import anthropic
     s = settings_from_env()
     add_business(db, 'biz-a')
-    add_business(db, 'biz-b')
-    keys.store(s, 'biz-a', SECRET_A)
-    keys.store(s, 'biz-b', SECRET_B)
     with connect(db) as database:
         database.execute("UPDATE businesses SET plan='pro',subscription_status='active',outreach_paused=0")
     mailed = []
@@ -159,13 +148,8 @@ def test_low_credits_pauses_and_emails_without_taking_down_the_scheduler(db, mon
     recording_client(monkeypatch, denied)
     with pytest.raises(keys.ProviderKeyError, match='credits_low'):
         llm.ask('system', 'user', purpose='offer_reading', business_id='biz-a')
-    assert keys.public_view(s, 'biz-a')['status'] == 'credits_low'
-    assert not keys.available(s, 'biz-a')
-    assert keys.available(s, 'biz-b')
+    assert keys.available(s, 'biz-a')
     assert mailed and mailed[0][1] == 'biz-a'
-    dispatched = tick_dispatches(monkeypatch, s)
-    assert ('biz-b', 'search') in dispatched
-    assert all(bid != 'biz-a' for bid, kind in dispatched)
 
 
 def test_usage_is_counted_per_business(db, monkeypatch):
@@ -183,66 +167,6 @@ def test_usage_is_counted_per_business(db, monkeypatch):
     assert usage['usd_text'] == f'{keys.estimate_usd(s, 10, 4):.2f}'
 
 
-def test_key_never_appears_in_logs_html_or_api(client, settings, monkeypatch, caplog):
-    signup(client)
-    caplog.set_level(logging.DEBUG)
-    monkeypatch.setattr(keys, 'verify_anthropic', lambda key: keys.VALID)
-    page = form(client, '/app/settings', '/app/settings/ai-key', anthropic_api_key=SECRET_A)
-    assert page.status_code == 303
-    shown = client.get('/app/settings')
-    assert shown.status_code == 200
-    assert SECRET_A not in shown.text
-    assert 'key_encrypted' not in shown.text
-    assert '••••aaaa' in shown.text
-    assert 'Valid' in shown.text
-    assert SECRET_A not in caplog.text
-    assert SECRET_A not in client.get('/health').text
-    assert SECRET_A not in client.get('/app').text
-    with connect(settings.db_path) as db:
-        blob = db.execute('SELECT key_encrypted FROM provider_keys').fetchone()[0]
-    assert blob != SECRET_A and SECRET_A not in blob
-
-
-def test_settings_empty_valid_and_invalid_states(client, settings, monkeypatch):
-    signup(client)
-    empty = client.get('/app/settings')
-    assert 'AI key' in empty.text
-    assert 'Anthropic API key' in empty.text
-    assert 'console.anthropic.com' in empty.text
-    assert '/app/anthropic/billing' in empty.text
-    assert '/app/anthropic/keys' in empty.text
-    assert 'Claude.ai' in empty.text
-    assert 'Add your Anthropic API key in Settings to start' in client.get('/app').text
-    monkeypatch.setattr(keys, 'verify_anthropic', lambda key: keys.INVALID)
-    form(client, '/app/settings', '/app/settings/ai-key', anthropic_api_key=SECRET_B)
-    bad = client.get('/app/settings?key=invalid')
-    assert 'Invalid' in bad.text and '••••bbbb' in bad.text
-    assert SECRET_B not in bad.text
-    monkeypatch.setattr(keys, 'verify_anthropic', lambda key: keys.VALID)
-    form(client, '/app/settings?replace=1', '/app/settings/ai-key', anthropic_api_key=SECRET_A)
-    good = client.get('/app/settings')
-    assert 'Valid' in good.text and '••••aaaa' in good.text
-    assert SECRET_A not in good.text
-    form(client, '/app/settings', '/app/settings/ai-key', action='remove')
-    gone = client.get('/app/settings')
-    assert 'name="anthropic_api_key"' in gone.text
-    assert '••••aaaa' not in gone.text
-
-
-def test_board_banner_pauses_trial_without_a_key(client, settings):
-    from app import guards
-    signup(client)
-    with connect(settings.db_path) as db:
-        db.execute("UPDATE businesses SET subscription_status='on_trial',plan='pro',brief='US founders',outreach_paused=0")
-    bid = business(settings)['id']
-    page = client.get('/app')
-    assert 'Add your Anthropic API key in Settings to start' in page.text
-    ok, reason = guards.can_send(bid, 'lead@example.com', datetime.now(timezone.utc), settings=settings)
-    assert ok is False and reason == 'ai_key_required'
-    enable_ai(settings)
-    assert 'Add your Anthropic API key in Settings to start' not in client.get('/app').text
-
-
 def test_metrics_card_shows_this_month_usage(client, settings):
     signup(client)
     bid = business(settings)['id']
@@ -255,5 +179,4 @@ def test_metrics_card_shows_this_month_usage(client, settings):
     page = client.get('/app/metrics')
     shown = 'AI usage this month: 2000000 tokens, ~$18.00'
     assert shown in page.text
-    assert shown in client.get('/app/settings').text
     assert '9999999' not in page.text

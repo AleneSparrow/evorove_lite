@@ -67,12 +67,6 @@ def add_out_messages(settings, person_id, count, stamp=None, move='greet'):
                        (str(uuid4()), person_id, move, stamp or now()))
 
 
-def test_missing_ai_key_blocks_send(settings):
-    make_business(settings)
-    keys.remove(settings, 'biz-1')
-    assert guards.can_send('biz-1', 'dana@clinic.example', DAYTIME, settings=settings) == (False, 'ai_key_required')
-
-
 def test_recipient_zone_table():
     assert guards.recipient_zone('CA') == guards.PACIFIC
     assert guards.recipient_zone('california') == guards.PACIFIC

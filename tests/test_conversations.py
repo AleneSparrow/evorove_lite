@@ -54,7 +54,7 @@ def test_board_popover_shows_company_contact_email_status_and_a_conversation_lin
     assert 'id="pop-p1" popover' in page
     assert 'Acme Dental' in page and 'Alice' in page and 'alice@example.com' in page
     assert '<p class="eyebrow">In progress</p>' in page
-    assert 'href="/app/conversations/p1">Go to conversation</a>' in page
+    assert 'href="/app/conversations/p1">Open conversation</a>' in page
 
 
 def test_board_popover_conversation_link_opens_that_persons_dialogue(client, settings):
@@ -76,10 +76,10 @@ def test_board_popover_conversation_link_opens_that_persons_dialogue(client, set
 def test_nav_has_one_conversations_tab_right_after_contacts(client, settings):
     signup(client)
     page = client.get('/app').text
-    nav = page.split('<nav aria-label="App">')[1].split('</nav>')[0]
+    nav = page.split('aria-label="Main">')[1].split('</nav>')[0]
     assert nav.count('Conversations') == 1
     assert 'Messages' not in nav
-    assert nav.index('>Contacts<') < nav.index('>Conversations<') < nav.index('>Results<')
+    assert nav.index('>Contacts<') < nav.index('>Conversations')
 
 
 def test_nav_conversations_badge_reflects_unread_count(client, settings):

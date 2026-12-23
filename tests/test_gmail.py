@@ -346,7 +346,7 @@ def test_disconnect_clears_gmail_and_shows_connect_again(client, settings, monke
         row = dict(db.execute('SELECT * FROM businesses').fetchone())
     assert row['gmail_status'] is None and row['gmail_refresh_token_enc'] is None
     page = client.get('/app/settings').text
-    assert 'Connect Gmail' in page and 'Disconnect' not in page
+    assert '>Gmail<' in page and 'Disconnect' not in page
 
 
 def test_duplicate_gmail_message_is_answered_once(settings, monkeypatch):

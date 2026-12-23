@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block header %}{% include 'app_header.html' %}{% endblock %}{% block title %}{{ stage_title }} · Evorove{% endblock %}{% block body_class %}fullscreen-table{% endblock %}{% block content %}
+{% extends 'app_frame.html' %}{% block title %}{{ stage_title }}{% endblock %}{% block body_class %}fullscreen-table{% endblock %}{% block content %}
 <div class="table-overlay" role="dialog" aria-modal="true" aria-label="{{ stage_title }}">
 <div class="table-overlay-head"><h1>{{ stage_title }} <span class="leads-total">{{ total }}</span></h1><a class="table-close" href="/app" aria-label="Close">&times;</a></div>
 <div id="stage-results">

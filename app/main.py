@@ -7,14 +7,14 @@ from urllib.parse import parse_qs, quote, urlparse
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.exception_handlers import http_exception_handler
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from itsdangerous import URLSafeTimedSerializer, BadSignature
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, facts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, social, widget
+from . import account, auth, billing, board, business_setup, calendar, catalog, chat, collect, contacts, facts, gmail, keys, messages_view, naics, outlook, outreach, parser, search, sms, social, widget
 from .scheduler import Scheduler
 from .db import ROOT, connect, migrate, now
 from .settings import load
@@ -250,6 +250,9 @@ def create_app(settings=None, *, scheduler_enabled=True):
         auth.start_session(s, user_id, response)
         return response
 
+    def _twofa_serializer(s):
+        return URLSafeTimedSerializer(s.secret, salt="login-2fa")
+
     @app.post("/login")
     async def login(request: Request):
         fields = await form(request)
@@ -258,8 +261,59 @@ def create_app(settings=None, *, scheduler_enabled=True):
         if len(password) > 1024:
             raise HTTPException(400, "Password is too long")
         user_id = await run_in_threadpool(auth.login, s, fields.get("email", ""), password, auth.client_ip(request))
+
+        def challenge_or_none():
+            with connect(s.db_path) as db:
+                user_row = db.execute('SELECT phone, twofa_enabled FROM users WHERE id=?', (user_id,)).fetchone()
+                if not user_row or not user_row['twofa_enabled']:
+                    return None
+                device_token = request.cookies.get(sms.DEVICE_COOKIE, '')
+                if sms.is_trusted_device(db, user_id, device_token):
+                    return None
+                code_id, code = sms.issue_code(db, user_id, user_row['phone'], 'login')
+            return code_id, code, user_row['phone']
+
+        challenge = await run_in_threadpool(challenge_or_none)
+        if challenge:
+            code_id, code, phone = challenge
+            twilio = sms.provider(s)
+            if twilio:
+                await run_in_threadpool(twilio.send_code, phone, code)
+            token = _twofa_serializer(s).dumps({'u': user_id, 'c': code_id})
+            return RedirectResponse(f'/login/2fa?token={token}', status_code=303)
         response = RedirectResponse("/app", status_code=303)
         auth.start_session(s, user_id, response)
+        return response
+
+    @app.get('/login/2fa')
+    def login_2fa_page(request: Request):
+        return render(request, 'two_step.html', token=request.query_params.get('token', ''),
+                      error=request.query_params.get('error') == '1')
+
+    @app.post('/login/2fa')
+    async def login_2fa_verify(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        token = fields.get('token', '')
+        try:
+            payload = _twofa_serializer(s).loads(token, max_age=600)
+        except BadSignature:
+            raise HTTPException(400, 'That link expired. Log in again.') from None
+        user_id, code_id = payload.get('u'), payload.get('c')
+
+        def verify():
+            with connect(s.db_path) as db:
+                return sms.verify_code(db, code_id, user_id, fields.get('code', ''))
+
+        if not await run_in_threadpool(verify):
+            return RedirectResponse(f'/login/2fa?token={token}&error=1', status_code=303)
+        response = RedirectResponse("/app", status_code=303)
+        auth.start_session(s, user_id, response)
+        device_token = request.cookies.get(sms.DEVICE_COOKIE) or secrets.token_urlsafe(32)
+        with connect(s.db_path) as db:
+            sms.trust_device(db, user_id, device_token)
+        response.set_cookie(sms.DEVICE_COOKIE, device_token, max_age=sms.DEVICE_MAX_AGE,
+                             httponly=True, secure=True, samesite="lax")
         return response
 
     @app.get("/auth/{provider}/start")
@@ -322,20 +376,180 @@ def create_app(settings=None, *, scheduler_enabled=True):
         await run_in_threadpool(auth.reset_password, s, fields.get("token", ""), fields.get("password", ""))
         return RedirectResponse("/login", status_code=303)
 
+    @app.get('/account')
+    def account_page(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        business = board.business(s, bid)
+        pending_code = request.query_params.get('2fa_code') if request.query_params.get('2fa') == 'pending' else None
+        return render(request, 'account.html', **board.sidebar(s, bid, user),
+                      me=user, has_photo=bool(user.get('photo_path')),
+                      plan_label='TRIAL' if billing.is_on_trial(business) else (business.get('plan') or 'starter').upper(),
+                      has_password=auth.has_password(user),
+                      oauth_label=next((m['label'] for m in auth.sign_in_methods(s, user['id']) if m['provider'] != 'password'), 'Google'),
+                      sign_in_methods=auth.sign_in_methods(s, user['id']),
+                      secondary_emails=account.secondary_emails(s, user['id']),
+                      twofa_available=sms.configured(s), twofa_pending_code=pending_code,
+                      twofa_error=request.query_params.get('2fa_error') == '1')
+
+    @app.post('/account/profile')
+    async def account_profile(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(account.update_profile, s, user['id'], fields.get('display_name', ''), fields.get('timezone', ''))
+        return RedirectResponse('/account?saved=1', status_code=303)
+
+    @app.post('/account/photo')
+    async def account_photo(request: Request):
+        parts = await materials_form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        photo = parts.get('photo')
+        if not photo:
+            raise HTTPException(400, 'Choose a photo')
+        await run_in_threadpool(account.save_photo, s, user['id'], photo.get('content_type', ''), photo.get('data', b''))
+        return RedirectResponse('/account?photo=saved', status_code=303)
+
+    @app.get('/account/photo')
+    def account_photo_get(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if not user.get('photo_path'):
+            raise HTTPException(404, 'No photo')
+        return FileResponse(user['photo_path'], media_type='image/jpeg')
+
+    @app.post('/account/password')
+    async def account_password(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if auth.has_password(user):
+            await run_in_threadpool(account.change_password, s, user, fields.get('current_password', ''), fields.get('new_password', ''))
+        else:
+            await run_in_threadpool(account.set_first_password, s, user, fields.get('new_password', ''))
+        return RedirectResponse('/account?password=changed', status_code=303)
+
+    @app.post('/account/email')
+    async def account_email_request(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        kind = fields.get('kind') if fields.get('kind') in {'change', 'add'} else 'add'
+        auth.rate_limit(s, auth.client_ip(request), user['email'], 'account-email')
+        await run_in_threadpool(account.request_email_change, s, user['id'], fields.get('email', ''), kind)
+        return RedirectResponse('/account?email=sent', status_code=303)
+
+    @app.get('/account/confirm-email')
+    def account_email_confirm(request: Request):
+        s = request.app.state.settings
+        auth.rate_limit(s, auth.client_ip(request), auth.digest(request.query_params.get('token', '')), 'confirm-email')
+        account.confirm_email_change(s, request.query_params.get('token', ''))
+        return render(request, 'notice.html', message='Email confirmed. Sign in to see it on your account.')
+
+    @app.post('/account/email/{email_id}/remove')
+    async def account_email_remove(request: Request, email_id: str):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(account.remove_secondary_email, s, user['id'], email_id)
+        return RedirectResponse('/account?saved=1', status_code=303)
+
+    @app.post('/account/sign-in/{provider}/unlink')
+    async def account_unlink(request: Request, provider: str):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(auth.unlink_identity, s, user['id'], provider)
+        return RedirectResponse('/account?signin=removed', status_code=303)
+
+    @app.post('/account/product-news')
+    async def account_product_news(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(account.set_product_news, s, user['id'], fields.get('enabled') == '1')
+        return RedirectResponse('/account?saved=1', status_code=303)
+
+    @app.post('/account/2fa')
+    async def account_2fa(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        code_id = await run_in_threadpool(account.request_2fa_enable, s, user['id'], fields.get('phone', ''))
+        return RedirectResponse(f'/account?2fa=pending&2fa_code={code_id}', status_code=303)
+
+    @app.post('/account/2fa/confirm')
+    async def account_2fa_confirm(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        code_id = fields.get('code_id', '')
+        ok = await run_in_threadpool(account.confirm_2fa_enable, s, user['id'], code_id, fields.get('code', ''))
+        if not ok:
+            return RedirectResponse(f'/account?2fa=pending&2fa_code={code_id}&2fa_error=1', status_code=303)
+        return RedirectResponse('/account?2fa=enabled', status_code=303)
+
+    @app.post('/account/2fa/disable')
+    async def account_2fa_disable(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(account.disable_2fa, s, user['id'])
+        return RedirectResponse('/account?saved=1', status_code=303)
+
+    @app.post('/account/export')
+    async def account_export(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        data = await run_in_threadpool(account.export_data, s, user['business_id'])
+        return Response(data, media_type='application/zip',
+                        headers={'Content-Disposition': 'attachment; filename="evorove-data.zip"'})
+
+    @app.post('/account/delete')
+    async def account_delete(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        if fields.get('confirm', '').strip() != 'DELETE':
+            raise HTTPException(400, 'Type DELETE to confirm')
+        if auth.has_password(user):
+            try:
+                valid = auth.HASHER.verify(user['password_hash'], fields.get('password', ''))
+            except Exception:
+                valid = False
+            if not valid:
+                raise HTTPException(400, 'Incorrect password')
+        await run_in_threadpool(account.delete_account, s, user['id'], user['business_id'])
+        response = RedirectResponse('/login', status_code=303)
+        response.delete_cookie(auth.COOKIE, secure=True, httponly=True, samesite='lax')
+        return response
+
     @app.get("/app")
-    def account(request: Request):
+    def crm_board(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
         business = board.business(s, bid)
         trial = billing.trial_view(business, s)
-        return render(request, 'board.html', business=business, columns=board.columns(s, bid),
+        return render(request, 'board.html', **board.sidebar(s, bid, user), columns=board.columns(s, bid),
+                      stages=board.STAGES, kpis=board.crm_kpis(s, bid), search_text=board.search_text(business),
+                      crm_subheading=board.crm_subheading(business),
                       entitled=billing.entitled(business, settings=s),
                       last=board.last_search(s, bid), can_search=billing.can_search(business, settings=s),
                       trial_days_left=trial['days_left'], trial_limit_reached=trial['limit_reached'],
                       trial_plan_starts=trial['plan_starts'], trial_search_blocked=trial['search_blocked'],
-                      ai_ready=keys.available(s, bid), search_ready=bool(board.search_text(business)),
-                      unread_count=messages_view.unread_count(s, bid))
+                      search_ready=bool(board.search_text(business)))
+
+    @app.post('/app/people/{person_id}/stage')
+    async def move_person_stage(request: Request, person_id: str):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(board.move_stage, s, user['business_id'], person_id, fields.get('stage', ''))
+        return render(request, 'columns.html', columns=board.columns(s, user['business_id']), stages=board.STAGES)
 
     @app.get('/app/people/{person_id}')
     def person_detail(request: Request, person_id: str):
@@ -372,9 +586,9 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         bid = user['business_id']
         query = request.query_params.get('q', '')
-        return render(request, 'conversations.html', dialogues=messages_view.dialogues(s, bid, query),
-                      query=query, selected_id=None, thread_person=None, messages=[], mailbox_url=None,
-                      unread_count=messages_view.unread_count(s, bid))
+        return render(request, 'conversations.html', **board.sidebar(s, bid, user),
+                      dialogues=messages_view.dialogues(s, bid, query),
+                      query=query, selected_id=None, thread_person=None, messages=[], mailbox_url=None)
 
     @app.get('/app/conversations/{person_id}')
     def conversations_thread(request: Request, person_id: str):
@@ -384,16 +598,16 @@ def create_app(settings=None, *, scheduler_enabled=True):
         query = request.query_params.get('q', '')
         view = messages_view.thread(s, bid, person_id)
         dialogues = messages_view.dialogues(s, bid, query)
-        return render(request, 'conversations.html', dialogues=dialogues, query=query, selected_id=person_id,
-                      thread_person=view['person'], messages=view['messages'], mailbox_url=view['mailbox_url'],
-                      unread_count=messages_view.unread_count(s, bid))
+        return render(request, 'conversations.html', **board.sidebar(s, bid, user),
+                      dialogues=dialogues, query=query, selected_id=person_id,
+                      thread_person=view['person'], messages=view['messages'], mailbox_url=view['mailbox_url'])
 
     @app.get('/app/metrics')
     def metrics_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         bid = user['business_id']
-        return render(request, 'metrics.html', business=board.business(s, bid),
+        return render(request, 'metrics.html', **board.sidebar(s, bid, user),
                       ai_usage=keys.month_usage(s, bid), **board.metrics(s, bid))
 
     @app.get('/dashboard')
@@ -402,14 +616,14 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         bid = user['business_id']
         period = board.parse_period(request.query_params.get('period'))
-        return render(request, 'dashboard.html', business=board.business(s, bid),
+        return render(request, 'dashboard.html', **board.sidebar(s, bid, user),
                       **board.dashboard(s, bid, period))
 
     @app.get('/app/columns')
     def board_columns(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'columns.html', columns=board.columns(s, user['business_id']))
+        return render(request, 'columns.html', columns=board.columns(s, user['business_id']), stages=board.STAGES)
 
     @app.get('/app/stage/{stage}')
     def stage_table_page(request: Request, stage: str):
@@ -418,7 +632,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
         if stage not in board.STAGE_KEYS:
             raise HTTPException(404, 'No such stage')
         params = request.query_params
-        return render(request, 'stage_table.html', **board.people_table(
+        return render(request, 'stage_table.html', **board.sidebar(s, user['business_id'], user),
+                      **board.people_table(
             s, user['business_id'], stage=stage, query=params.get('q', ''),
             sort=params.get('sort', 'last_action'), direction=params.get('direction', 'desc'),
             page=params.get('page', 1)))
@@ -515,10 +730,11 @@ def create_app(settings=None, *, scheduler_enabled=True):
         if business_['plan'] not in {'trial', 'starter', 'pro'} or not billing.entitled(business_, settings=settings_):
             raise HTTPException(403, 'An active Starter or Pro subscription is required')
 
-    def _contacts_table(request, s, bid):
+    def _contacts_table(request, s, bid, user):
         params = request.query_params
-        return board.people_table(s, bid, query=params.get('q', ''), sort=params.get('sort', 'stage'),
-                                  direction=params.get('direction', 'asc'), page=params.get('page', 1))
+        return {**board.sidebar(s, bid, user), **board.people_table(
+            s, bid, query=params.get('q', ''), sort=params.get('sort', 'stage'),
+            direction=params.get('direction', 'asc'), page=params.get('page', 1))}
 
     @app.get('/app/base')
     def base_page(request: Request):
@@ -526,7 +742,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         user = auth.current_user(s, request)
         return render(request, 'app_base.html', report=None, preview=None, preview_error=None,
                       columns=contacts.COLUMNS,
-                      **_contacts_table(request, s, user['business_id']))
+                      **_contacts_table(request, s, user['business_id'], user))
 
     @app.post('/app/base/manual')
     async def base_add_manual(request: Request):
@@ -538,7 +754,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         report = {'added': 1 if added else 0, 'skipped': 0 if added else 1,
                   'issues': [] if added else [{'row': 1, 'reason': reason}]}
         return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id'], user))
 
     @app.post('/app/base/csv')
     async def base_add_csv(request: Request):
@@ -549,7 +765,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         rows = contacts.csv_rows(fields['csv']) if 'csv' in fields else [fields]
         report = await run_in_threadpool(contacts.add, s, user['business_id'], rows)
         return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id'], user))
 
     @app.post('/app/base/collect')
     async def base_collect(request: Request):
@@ -571,7 +787,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
                     preview_error = 'This site asks automated visitors not to access it (robots.txt).'
                     preview = None
         return render(request, 'app_base.html', report=None, preview=preview, preview_error=preview_error,
-                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id'], user))
 
     @app.post('/app/base/collect/confirm')
     async def base_collect_confirm(request: Request):
@@ -583,13 +799,13 @@ def create_app(settings=None, *, scheduler_enabled=True):
         report = {'added': 1 if added else 0, 'skipped': 0 if added else 1,
                   'issues': [] if added else [{'row': 1, 'reason': reason}]}
         return render(request, 'app_base.html', report=report, preview=None, preview_error=None,
-                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id']))
+                      columns=contacts.COLUMNS, **_contacts_table(request, s, user['business_id'], user))
 
     @app.get('/app/billing')
     def billing_page(request: Request):
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        return render(request, 'billing.html', business=board.business(s, user['business_id']))
+        return render(request, 'billing.html', **board.sidebar(s, user['business_id'], user))
 
     @app.get('/admin')
     def admin_page(request: Request):
@@ -649,10 +865,11 @@ def create_app(settings=None, *, scheduler_enabled=True):
         with connect(s.db_path) as db:
             raw = calendar.load_business(db, bid)
             extra = calendar.settings_view(db, raw, s)
+        del extra['business']  # board.sidebar() below supplies the same row
         key = widget.ensure_key(s, bid)
         error_code = request.query_params.get('mailbox_error')
         chosen_naics = business_setup.niche(raw['niche'])
-        return render(request, 'settings.html', **extra,
+        return render(request, 'settings.html', **extra, **board.sidebar(s, bid, user),
                       naics_code=raw['niche'] or '',
                       naics_label=chosen_naics['label'] if chosen_naics else '',
                       naics_parent=naics.parent_label(raw['niche']) if raw['niche'] else '',
@@ -661,17 +878,8 @@ def create_app(settings=None, *, scheduler_enabled=True):
                       lead_max=business_setup.lead_limit_max(raw, s),
                       mailbox=business_setup.mailbox_view(raw), outlook_configured=outlook.configured(s),
                       mailbox_error=business_setup.MAILBOX_MESSAGES.get(error_code or ''),
-                      has_mailing_address=business_setup.has_mailing_address(raw),
-                      price_rule=business_setup.price_rule_view(raw), price_units=business_setup.PRICE_UNITS,
-                      ai_ready=keys.available(s, bid),
-                      sign_in_methods=auth.sign_in_methods(s, user['id']),
-                      ai_key=keys.public_view(s, bid), ai_usage=keys.month_usage(s, bid),
-                      platform_ai=keys.uses_platform(s, bid),
-                      replace_key=request.query_params.get('replace') == '1',
-                      key_status=request.query_params.get('key'),
                       widget_snippet=widget.snippet(s, key),
                       materials=facts.list_materials(s, bid), company_facts=facts.list_facts(s, bid),
-                      fact_categories=facts.CATEGORIES, missing_facts=facts.list_missing(s, bid),
                       material_error=request.query_params.get('material_error'))
 
     @app.get('/app/settings/naics/tree')
@@ -862,16 +1070,22 @@ def create_app(settings=None, *, scheduler_enabled=True):
         if fields.get('agent') not in {'on', 'off'}:
             raise HTTPException(400, 'Choose On or Off')
         await run_in_threadpool(business_setup.set_agent, s, user['business_id'], fields['agent'] == 'on')
-        return RedirectResponse('/app/settings?agent=' + fields['agent'], status_code=303)
+        next_path = fields.get('next') or '/app/settings'
+        if not next_path.startswith('/') or next_path.startswith('//') or '://' in next_path:
+            next_path = '/app/settings'
+        sep = '&' if '?' in next_path else '?'
+        return RedirectResponse(next_path + sep + 'agent=' + fields['agent'], status_code=303)
 
     @app.post('/app/settings/other-email')
     async def other_email_connect(request: Request):
         fields = await form(request)
         s = request.app.state.settings
         user = auth.current_user(s, request)
+        overrides = {'smtp_host': fields.get('other_smtp_host', ''), 'smtp_port': fields.get('other_smtp_port', ''),
+                     'imap_host': fields.get('other_imap_host', ''), 'imap_port': fields.get('other_imap_port', '')}
         try:
             await run_in_threadpool(business_setup.connect_other, s, user['business_id'],
-                                    fields.get('email', ''), fields.get('app_password', ''))
+                                    fields.get('email', ''), fields.get('app_password', ''), overrides)
         except business_setup.MailboxError as exc:
             return RedirectResponse('/app/settings?mailbox_error=' + exc.code + '#your-mailbox', status_code=303)
         return RedirectResponse('/app/settings?mailbox=connected#your-mailbox', status_code=303)
@@ -894,9 +1108,9 @@ def create_app(settings=None, *, scheduler_enabled=True):
         material_id, error = facts.add_file(s, bid, upload.get('filename') or '',
                                             upload.get('content_type') or '', upload.get('data') or b'')
         if error:
-            return RedirectResponse('/app/settings?material_error=' + quote(error) + '#your-materials', status_code=303)
+            return RedirectResponse('/app/settings?material_error=' + quote(error) + '#docs', status_code=303)
         await run_in_threadpool(facts.extract, s, bid, material_id)
-        return RedirectResponse('/app/settings?material=added#your-materials', status_code=303)
+        return RedirectResponse('/app/settings?material=added#docs', status_code=303)
 
     @app.post('/app/settings/materials/link')
     async def materials_link_route(request: Request):
@@ -906,9 +1120,17 @@ def create_app(settings=None, *, scheduler_enabled=True):
         bid = user['business_id']
         material_id, error = facts.add_link(s, bid, fields.get('url', ''))
         if error:
-            return RedirectResponse('/app/settings?material_error=' + quote(error) + '#your-materials', status_code=303)
+            return RedirectResponse('/app/settings?material_error=' + quote(error) + '#docs', status_code=303)
         await run_in_threadpool(facts.extract, s, bid, material_id)
-        return RedirectResponse('/app/settings?material=added#your-materials', status_code=303)
+        return RedirectResponse('/app/settings?material=added#docs', status_code=303)
+
+    @app.post('/app/settings/materials/{material_id}/delete')
+    async def material_delete_route(request: Request, material_id: str):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        await run_in_threadpool(facts.delete_material, s, user['business_id'], material_id)
+        return RedirectResponse('/app/settings#docs', status_code=303)
 
     @app.post('/app/settings/facts/{fact_id}/update')
     async def fact_update_route(request: Request, fact_id: str):
@@ -916,7 +1138,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         facts.update_fact(s, user['business_id'], fact_id, fields.get('answer', ''))
-        return RedirectResponse('/app/settings#your-materials', status_code=303)
+        return RedirectResponse('/app/settings#docs', status_code=303)
 
     @app.post('/app/settings/facts/{fact_id}/delete')
     async def fact_delete_route(request: Request, fact_id: str):
@@ -924,7 +1146,7 @@ def create_app(settings=None, *, scheduler_enabled=True):
         s = request.app.state.settings
         user = auth.current_user(s, request)
         facts.delete_fact(s, user['business_id'], fact_id)
-        return RedirectResponse('/app/settings#your-materials', status_code=303)
+        return RedirectResponse('/app/settings#docs', status_code=303)
 
     @app.post('/app/settings/welcome-draft')
     async def welcome_draft(request: Request):
@@ -947,6 +1169,30 @@ def create_app(settings=None, *, scheduler_enabled=True):
             draft, note = text, "Couldn't write a draft right now. Try again in a minute."
         # The draft replaces the textarea only. It is saved when the owner clicks Save settings.
         return render(request, 'welcome_box.html', welcome_text=draft, welcome_note=note, ai_ready=True)
+
+    @app.post('/app/settings/welcome-test')
+    async def welcome_test(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        bid = user['business_id']
+        with connect(s.db_path) as db:
+            raw = calendar.load_business(db, bid)
+        text = (fields.get('welcome_email') or raw['welcome_email'] or '').strip()
+        if not text:
+            return RedirectResponse('/app/settings?test_email=empty#first', status_code=303)
+        if business_setup.mailbox_view(raw)['kind'] is None:
+            return RedirectResponse('/app/settings?test_email=no_mailbox#first', status_code=303)
+        body = text.replace('{first_name}', 'Alex').replace('{company}', 'Your Company')
+        message = outreach.build_message(raw, {'email': user['email']}, 'Test: your first email', body, {})
+        send = outreach.default_send(s, raw)
+        target = None if (gmail.is_connected(raw) or outlook.is_connected(raw)) else outreach.mailbox(s, raw, 'smtp')
+        try:
+            await run_in_threadpool(send, target, message)
+        except Exception as exc:
+            log_redacted("Test welcome email failed: %s", exc)
+            return RedirectResponse('/app/settings?test_email=error#first', status_code=303)
+        return RedirectResponse('/app/settings?test_email=sent#first', status_code=303)
 
     @app.post('/app/settings/sign-in/{provider}/unlink')
     async def unlink_sign_in(request: Request, provider: str):
@@ -1038,22 +1284,64 @@ def create_app(settings=None, *, scheduler_enabled=True):
         await run_in_threadpool(outlook.disconnect, s, user['business_id'])
         return RedirectResponse('/app/settings?outlook=disconnected#your-mailbox', status_code=303)
 
-    @app.post('/app/settings/ai-key')
-    async def save_ai_key(request: Request):
+    @app.post('/app/settings/outlook-calendar/connect')
+    async def outlook_calendar_connect(request: Request):
+        await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import outlook_calendar
+        url, state, verifier = outlook_calendar.connect_url(s, user['id'], user['business_id'])
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(outlook_calendar.STATE_COOKIE, state, max_age=600, httponly=True, secure=True, samesite='lax')
+        response.set_cookie(outlook_calendar.PKCE_COOKIE, verifier, max_age=600, httponly=True, secure=True, samesite='lax')
+        return response
+
+    @app.get('/app/settings/outlook-calendar/callback')
+    def outlook_calendar_callback(request: Request):
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import outlook_calendar
+        if request.query_params.get('error'):
+            return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        try:
+            outlook_calendar.finish_connect(
+                s, user, request.query_params.get('code', ''),
+                request.query_params.get('state', ''),
+                request.cookies.get(outlook_calendar.STATE_COOKIE, ''),
+                request.cookies.get(outlook_calendar.PKCE_COOKIE, ''))
+        except HTTPException as exc:
+            if exc.status_code == 503:
+                raise
+            return RedirectResponse('/app/settings?calendar=disconnected', status_code=303)
+        response = RedirectResponse('/app/settings?calendar=connected', status_code=303)
+        response.delete_cookie(outlook_calendar.STATE_COOKIE)
+        response.delete_cookie(outlook_calendar.PKCE_COOKIE)
+        return response
+
+    @app.post('/app/settings/apple-calendar/connect')
+    async def apple_calendar_connect(request: Request):
         fields = await form(request)
         s = request.app.state.settings
         user = auth.current_user(s, request)
-        bid = user['business_id']
-        if keys.uses_platform(s, bid):
-            raise HTTPException(400, 'This account uses the platform Anthropic key')
-        if fields.get('action') == 'remove':
-            await run_in_threadpool(keys.remove, s, bid)
-            return RedirectResponse('/app/settings?key=removed', status_code=303)
+        from . import apple_calendar
         try:
-            view = await run_in_threadpool(keys.save, s, bid, fields.get('anthropic_api_key', ''))
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from None
-        return RedirectResponse('/app/settings?key=' + view['status'], status_code=303)
+            await run_in_threadpool(apple_calendar.connect_account, s, user['business_id'],
+                                     fields.get('apple_id', ''), fields.get('app_password', ''))
+        except HTTPException:
+            return RedirectResponse('/app/settings?calendar=error', status_code=303)
+        return RedirectResponse('/app/settings?calendar=connected', status_code=303)
+
+    @app.post('/app/settings/calendly/connect')
+    async def calendly_connect(request: Request):
+        fields = await form(request)
+        s = request.app.state.settings
+        user = auth.current_user(s, request)
+        from . import calendly
+        try:
+            await run_in_threadpool(calendly.connect_account, s, user['business_id'], fields.get('token', ''))
+        except HTTPException:
+            return RedirectResponse('/app/settings?calendar=error', status_code=303)
+        return RedirectResponse('/app/settings?calendar=connected', status_code=303)
 
     @app.get('/faq')
     @app.get('/terms')

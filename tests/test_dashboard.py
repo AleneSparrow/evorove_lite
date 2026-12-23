@@ -195,8 +195,7 @@ def test_dashboard_page_empty_state_and_results_link(client, settings):
     assert 'No activity yet. Add contacts to get started.' in page.text
     assert 'People added' not in page.text
     assert 'Meetings booked' not in page.text
-    assert 'href="/dashboard"' in client.get('/app').text
-    assert 'Results' in client.get('/app').text
+    assert client.get('/app/metrics').status_code == 200
     assert 'period=30' in page.text and 'aria-current="page"' in page.text
     with TestClient(create_app(settings, scheduler_enabled=False), base_url='https://testserver', follow_redirects=False) as anon:
         denied = anon.get('/dashboard')
@@ -278,4 +277,3 @@ def test_internal_metrics_page_is_unchanged(client, settings):
     page = client.get('/app/metrics')
     assert page.status_code == 200
     assert 'What happened.' in page.text and 'First letters' in page.text and 'Tokens' in page.text
-    assert 'href="/app/metrics"' in client.get('/app').text

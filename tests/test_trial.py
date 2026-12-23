@@ -20,7 +20,7 @@ def test_signup_grants_trial_access_and_search(client, settings):
         db.execute("UPDATE businesses SET brief='US founders with visible pain' WHERE id=?", (row['id'],))
     html = client.get('/app').text
     assert 'Trial:' in html and 'days left' in html
-    assert '>Find people</button>' in html
+    assert '>Find leads</button>' in html
 
 
 def test_trial_end_lapses_without_payment(client, settings):
@@ -67,7 +67,7 @@ def test_trial_send_and_search_limits(client, settings, monkeypatch):
         assert db.execute('SELECT status FROM runs WHERE id=?', (second,)).fetchone()[0] == 'skipped'
     html = client.get('/app').text
     assert f'Trial limit reached. Your plan starts on {starts}.' in html
-    assert '>Find people</button>' not in html
+    assert '>Find leads</button>' not in html
     assert form(client, '/app', '/app/find-people').status_code == 403
 
 

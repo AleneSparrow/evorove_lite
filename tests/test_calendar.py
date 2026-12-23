@@ -252,7 +252,9 @@ def test_settings_shows_connect_and_oauth_scopes(client, settings):
     page = client.get('/app/settings')
     assert page.status_code == 200
     assert 'Calendar' in page.text
-    assert 'Google Calendar is not configured on this server.' in page.text
+    calendar_block = page.text.split('<b>Calendar</b>')[1]
+    assert '>Google<' in calendar_block and 'data-unavailable' in calendar_block
+    assert 'action="/app/settings/calendar/connect"' not in calendar_block
     assert 'calendar.freebusy' in calendar.SCOPES[0]
     assert 'calendar.events.owned' in calendar.SCOPES[1]
     assert 'calendar.calendarlist.readonly' in calendar.SCOPES[2]

@@ -19,9 +19,9 @@ def test_uploading_a_file_extracts_facts_and_lists_them(client, settings, monkey
     response = client.post('/app/settings/materials/upload', data={'csrf': token},
                            files={'file': ('terms.txt', b'We carry $2M general liability insurance.', 'text/plain')})
     assert response.status_code == 303
-    assert response.headers['location'] == '/app/settings?material=added#your-materials'
+    assert response.headers['location'] == '/app/settings?material=added#docs'
     page = client.get('/app/settings').text
-    assert 'terms.txt' in page and 'terms.txt · 1 fact' in page
+    assert 'terms.txt' in page and '1 fact found' in page
     assert 'We carry $2M general liability insurance.' in page
     assert 'Licenses &amp; insurance' in page
     assert 'fact-source">terms.txt<' in page  # the fact's own source tag, not "Added manually"
@@ -44,7 +44,7 @@ def test_a_fact_added_by_hand_is_tagged_separately_from_an_uploaded_one(client, 
     assert 'fact-source">terms.txt<' in page
     assert 'fact-source">Added manually<' in page
     # Only the uploaded file's own fact counts toward its "N facts" total.
-    assert 'terms.txt · 1 fact' in page
+    assert '1 fact found' in page
 
 
 def test_an_unsupported_file_type_is_rejected_without_calling_the_model(client, settings, monkeypatch):
@@ -67,7 +67,7 @@ def test_adding_a_link_extracts_facts(client, settings, monkeypatch):
     response = client.post('/app/settings/materials/link', data={'csrf': token, 'url': 'https://acme.example/terms'})
     assert response.status_code == 303
     page = client.get('/app/settings').text
-    assert 'https://acme.example/terms' in page and '· 1 fact' in page
+    assert 'https://acme.example/terms' in page and '1 fact found' in page
 
 
 def test_owner_can_edit_and_delete_a_fact_from_settings(client, settings, monkeypatch):
@@ -88,13 +88,13 @@ def test_owner_can_edit_and_delete_a_fact_from_settings(client, settings, monkey
         assert db.execute('SELECT * FROM company_facts').fetchone() is None
 
 
-def test_missing_facts_show_on_the_settings_page(client, settings):
+def test_missing_facts_are_logged_but_no_longer_shown_in_settings(client, settings):
+    # 2026-12 redesign: the "Missing facts" block is removed from the UI; the
+    # DB data and the agent's own logging keep working underneath it.
     signup(client)
     bid = business(settings)['id']
     from app import facts
     facts.log_missing(settings, bid, None, 'guarantees')
+    assert facts.list_missing(settings, bid)[0]['category'] == 'guarantees'
     page = client.get('/app/settings').text
-    assert 'Guarantees' in page and 'Missing facts' in page
-    from app import board
-    today = board.human_day(facts.list_missing(settings, bid)[0]['created_at'], settings)
-    assert today in page
+    assert 'Missing facts' not in page and 'Guarantees' not in page
