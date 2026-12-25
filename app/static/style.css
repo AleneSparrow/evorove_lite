@@ -18,7 +18,7 @@ h3{font-size:17px;font-weight:600;line-height:1.35}
 p,li{line-height:1.55}
 a{color:var(--text);text-decoration:none;min-height:44px;display:inline-flex;align-items:center}
 a:hover:not(.ev-btn-primary):not(.button):not(.social-btn){color:var(--accent)}
-button,.button,.ev-btn-primary,.ev-btn-ghost{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 18px;border-radius:6px;font-family:Inter,system-ui,sans-serif;font-weight:600;font-size:14px;line-height:1.2;cursor:pointer;text-decoration:none}
+button,.button,.ev-btn-primary,.ev-btn-ghost,label.secondary{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:12px 18px;border-radius:6px;font-family:Inter,system-ui,sans-serif;font-weight:600;font-size:14px;line-height:1.2;cursor:pointer;text-decoration:none}
 button,.button,.ev-btn-primary{background:var(--accent);color:var(--on-accent);border:0}
 button:hover,.button:hover,.ev-btn-primary:hover{background:var(--accent-hover);color:var(--on-accent)}
 .secondary,.ev-btn-ghost,a.secondary,button.secondary{background:transparent;color:var(--text);border:1px solid var(--line)}

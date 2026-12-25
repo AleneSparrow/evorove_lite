@@ -149,6 +149,14 @@ def handle_api_error(settings, business_id, exc):
 
 
 def _notify_owner(settings, business_id, status):
+    """Every business now runs on the shared platform key (uses_platform is
+    unconditionally True -- BYOK is gone from Settings), so a platform-key
+    failure is Evorove's own outage, not something this business's owner can
+    fix: there is no key field left in Settings to point them at. Alert the
+    operator (client zero's own owner) instead of emailing every affected
+    customer a dead-end "add it in Settings" instruction they cannot act on.
+    The legacy per-business key path (kept for a possible future plan) still
+    emails that business's own owner, since it is their own key to replace."""
     from . import notify
     since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     with connect(settings.db_path) as db:
@@ -157,6 +165,20 @@ def _notify_owner(settings, business_id, status):
             return
         db.execute("INSERT INTO log(business_id,event,detail,created_at) VALUES (?,'ai_key_mail',?,?)",
                    (business_id, status, now()))
+    if uses_platform(settings, business_id):
+        operator_id = settings.get('CLIENT_ZERO_BUSINESS_ID')
+        if not operator_id or operator_id == business_id:
+            return  # client zero's own business hit this: already logged above
+        subject = 'Evorove AI is down for customers (platform Anthropic key)'
+        body = ('The shared Anthropic key is rejected (%s) for business %s and likely for others too.\n'
+                'Customers are getting the safe fallback reply instead of a real one.\n'
+                'Check Plans & Billing on the Anthropic account and the key in the server .env.\n'
+                % (status, business_id))
+        try:
+            notify.owner_email(settings, operator_id, subject, body)
+        except Exception:
+            log.warning('operator alert email failed business=%s', business_id)
+        return
     subject = 'Your Anthropic API key needs attention'
     body = ('Evorove paused AI for your business because the Anthropic API key is not usable.\n'
             'Add or replace it in Settings to start again:\n'

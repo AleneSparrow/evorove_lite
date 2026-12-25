@@ -15,11 +15,17 @@ def test_settings_mailbox_screenshots(page, live_app):
     output.mkdir(parents=True, exist_ok=True)
     page.set_viewport_size({'width': 1280, 'height': 1100})
     page.goto(base + '/app/settings')
-    expect(page.get_by_role('button', name='Connect Gmail', exact=True)).to_be_visible()
+    # 2026-12 cabinet redesign: the unconnected-state provider tile reads just
+    # "Gmail" (an icon tile), not "Connect Gmail" -- that literal wording only
+    # survives on the reconnect-flow button, checked again at the bottom.
+    expect(page.get_by_role('button', name='Gmail', exact=True)).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'settings-gmail-connect.png'), full_page=True)
-    page.get_by_text('Other email', exact=True).click()
-    expect(page.get_by_label('Email address', exact=True)).to_be_visible()
+    # "Other email" is now four provider tiles (Yahoo/iCloud/Zoho/Other); the
+    # last one is the old generic SMTP/IMAP form.
+    other = page.locator('#your-mailbox details.cabinet-provider-details').last
+    other.locator('summary').click()
+    expect(other.get_by_label('Email address', exact=True)).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'settings-other-provider.png'), full_page=True)
 
@@ -29,7 +35,7 @@ def test_settings_mailbox_screenshots(page, live_app):
             ('owner@gmail.com', encrypt_password(settings, 'refresh-token')))
     page.reload()
     expect(page.get_by_text('owner@gmail.com', exact=True)).to_be_visible()
-    expect(page.locator('.mailbox-line')).to_contain_text('Connected')
+    expect(page.locator('#your-mailbox .cabinet-stat')).to_contain_text('Connected')
     expect(page.get_by_role('button', name='Disconnect', exact=True)).to_be_visible()
     page.evaluate('() => document.fonts.ready')
     page.screenshot(path=str(output / 'settings-gmail-connected.png'), full_page=True)

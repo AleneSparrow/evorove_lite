@@ -108,11 +108,14 @@ def test_ask_always_uses_the_platform_key_for_every_business(db, monkeypatch):
     assert keys.resolve(s, 'biz-a') == PLATFORM
 
 
-def test_a_bad_platform_key_notifies_the_owner_and_never_updates_a_business_row(db, monkeypatch):
+def test_a_bad_platform_key_alerts_the_operator_and_never_updates_a_business_row(db, monkeypatch):
     """With one shared key, a failure is a platform incident, not a per-business
-    one: no provider_keys row is touched, and every business stays `available`."""
+    one: no provider_keys row is touched, every business stays `available`, and
+    the alert goes to the operator (client zero), never to the affected
+    customer -- there is no key field left in their Settings to fix it with."""
     import anthropic
     s = settings_from_env()
+    add_business(db, 'client-zero')
     add_business(db, 'biz-a')
     add_business(db, 'biz-b')
     keys.store(s, 'biz-a', SECRET_A)
@@ -126,7 +129,7 @@ def test_a_bad_platform_key_notifies_the_owner_and_never_updates_a_business_row(
         llm.ask('system', 'user', purpose='offer_reading', business_id='biz-a')
     assert keys.public_view(s, 'biz-a')['status'] == 'valid'  # untouched: no per-business tracking any more
     assert keys.available(s, 'biz-a') and keys.available(s, 'biz-b')
-    assert mailed and mailed[0][1] == 'biz-a'
+    assert mailed and mailed[0][1] == 'client-zero'
     dispatched = tick_dispatches(monkeypatch, s)
     assert ('biz-a', 'search') in dispatched and ('biz-b', 'search') in dispatched
 
@@ -134,6 +137,7 @@ def test_a_bad_platform_key_notifies_the_owner_and_never_updates_a_business_row(
 def test_low_credits_is_classified_and_raises_credits_low(db, monkeypatch):
     import anthropic
     s = settings_from_env()
+    add_business(db, 'client-zero')
     add_business(db, 'biz-a')
     with connect(db) as database:
         database.execute("UPDATE businesses SET plan='pro',subscription_status='active',outreach_paused=0")
@@ -149,7 +153,25 @@ def test_low_credits_is_classified_and_raises_credits_low(db, monkeypatch):
     with pytest.raises(keys.ProviderKeyError, match='credits_low'):
         llm.ask('system', 'user', purpose='offer_reading', business_id='biz-a')
     assert keys.available(s, 'biz-a')
-    assert mailed and mailed[0][1] == 'biz-a'
+    assert mailed and mailed[0][1] == 'client-zero'
+
+
+def test_a_bad_platform_key_on_client_zero_itself_does_not_email_anyone(db, monkeypatch):
+    """client-zero is both the affected business and the operator here --
+    there is nobody else to alert, so this must not try to email itself."""
+    import anthropic
+    s = settings_from_env()
+    add_business(db, 'client-zero')
+    mailed = []
+    monkeypatch.setattr('app.notify.owner_email', lambda *args: mailed.append(args) or True)
+    denied = Messages(fail=(1, status_error(anthropic.AuthenticationError, 401)))
+    recording_client(monkeypatch, denied)
+    with pytest.raises(keys.ProviderKeyError):
+        llm.ask('system', 'user', purpose='offer_reading', business_id='client-zero')
+    assert mailed == []
+    with connect(db) as database:
+        assert database.execute(
+            "SELECT 1 FROM log WHERE business_id='client-zero' AND event='ai_key_mail'").fetchone()
 
 
 def test_usage_is_counted_per_business(db, monkeypatch):

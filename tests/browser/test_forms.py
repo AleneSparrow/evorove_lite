@@ -18,12 +18,13 @@ def register(page, base):
 def test_signup_in_chromium(page, live_app):
     base, _ = live_app
     register(page, base)
-    expect(page.get_by_role('heading', name='Browser acceptance', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='CRM', exact=True)).to_be_visible()
 
 
 def test_login_in_chromium(page, live_app):
     base, _ = live_app
     register(page, base)
+    page.goto(base + '/account')
     page.get_by_role('button', name='Log out', exact=True).click()
     expect(page).to_have_url(base + '/login')
     page.get_by_label('Email', exact=True).fill('browser@example.com')
@@ -38,12 +39,12 @@ def test_login_in_chromium(page, live_app):
 def test_settings_form_in_chromium(page, live_app):
     base, settings = live_app
     register(page, base)
-    page.get_by_role('link', name='Business settings', exact=True).click()
-    page.get_by_label('Mailing address (required)', exact=True).fill('123 Test Street, Austin TX 78701')
+    page.get_by_role('link', name='Settings', exact=True).click()
+    page.get_by_label('Mailing address', exact=False).fill('123 Test Street, Austin TX 78701')
     page.get_by_label('Welcome email', exact=True).fill('Test offer for browser acceptance')
     page.get_by_label('Sender name', exact=True).fill('Browser Sender')
     with page.expect_response(lambda r: r.url == base + '/app/settings' and r.request.method == 'POST') as result:
-        page.get_by_role('button', name='Save settings', exact=True).click()
+        page.get_by_role('button', name='Save changes', exact=True).click()
     assert result.value.status == 303
     assert result.value.request.headers['origin'] == base
     expect(page.get_by_text('Settings saved.', exact=True)).to_be_visible()
@@ -72,8 +73,8 @@ def test_starter_import_csv_and_add_one_in_chromium(page, live_app, monkeypatch)
         db.execute("UPDATE businesses SET plan='starter',subscription_status='active'")
     page.reload()
     expect(page.get_by_text('Lead search is in Pro', exact=False)).to_be_visible()
-    expect(page.get_by_role('button', name='Find people', exact=True)).to_have_count(0)
-    page.get_by_role('link', name='Add contacts', exact=True).click()
+    expect(page.get_by_role('button', name='Find leads', exact=True)).to_have_count(0)
+    page.get_by_role('link', name='Add contact', exact=True).click()
     page.locator('details.csv-import summary').click()
     page.get_by_label('CSV file', exact=True).set_input_files({
         'name':'contacts.csv', 'mimeType':'text/csv',
@@ -112,6 +113,11 @@ def test_landing_desktop_and_mobile_screenshots(page, live_app):
 
 
 def test_board_desktop_and_mobile_screenshots(page, live_app):
+    # 2026-12 cabinet redesign: /app's heading is the fixed "CRM" label, not
+    # the business name, and on a narrow viewport the CRM columns stack
+    # (flex-direction:column) instead of the old horizontal snap-scroll row
+    # -- tests/test_mobile_layout.py already asserts that CSS rule by text;
+    # this is the live-browser confirmation that it actually renders that way.
     from pathlib import Path
     base, _ = live_app
     register(page, base)
@@ -120,7 +126,7 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
     for label, viewport in [('desktop', {'width':1440,'height':1000}), ('mobile', {'width':390,'height':844})]:
         page.set_viewport_size(viewport)
         page.goto(base + '/app')
-        expect(page.get_by_role('heading', name='Browser acceptance', exact=True)).to_be_visible()
+        expect(page.get_by_role('heading', name='CRM', exact=True)).to_be_visible()
         page.evaluate('() => document.fonts.ready')
         assert page.evaluate('() => document.documentElement.scrollWidth === window.innerWidth')
         page.screenshot(path=str(output / f'board-{label}.png'), full_page=True)
@@ -128,32 +134,17 @@ def test_board_desktop_and_mobile_screenshots(page, live_app):
             phone = page.evaluate('''() => {
               const columns = [...document.querySelectorAll('.column')];
               const board = document.querySelector('.board');
-              const nav = document.querySelector('.app-header nav');
-              const links = [...nav.querySelectorAll('a')];
-              const brand = document.querySelector('.app-header .brand').getBoundingClientRect();
-              const status = document.querySelector('.app-status').getBoundingClientRect();
-              const tops = links.map((link) => link.getBoundingClientRect().top);
               return {
                 titles: columns.map((column) => column.querySelector('h2').textContent),
                 displays: columns.map((column) => getComputedStyle(column).display),
-                tops: columns.map((column) => column.getBoundingClientRect().top),
-                overflowX: getComputedStyle(board).overflowX,
-                snap: getComputedStyle(board).scrollSnapType,
+                boardDirection: getComputedStyle(board).flexDirection,
                 scrollWidth: document.documentElement.scrollWidth,
                 innerWidth: window.innerWidth,
-                flexWrap: getComputedStyle(nav).flexWrap,
-                linkTops: tops,
-                statusBelowLogo: status.top >= brand.bottom - 1,
               };
             }''')
             text = ' '.join(phone['titles'])
             for name in ('Leads', 'In progress', 'Offer made', 'Done'):
                 assert name in text
             assert phone['displays'] and all(value != 'none' for value in phone['displays'])
-            assert max(phone['tops']) - min(phone['tops']) < 2
-            assert phone['overflowX'] == 'auto'
-            assert 'x' in phone['snap']
+            assert phone['boardDirection'] == 'column'
             assert phone['scrollWidth'] == phone['innerWidth']
-            assert phone['flexWrap'] == 'nowrap'
-            assert max(phone['linkTops']) - min(phone['linkTops']) < 2
-            assert phone['statusBelowLogo']
