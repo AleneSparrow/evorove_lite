@@ -18,7 +18,7 @@ PROMPT = (
     'Extract contact details the person stated in this message. Copy their words. '
     'Leave a field as an empty string when they did not state it. Do not guess or complete anything. '
     'name is their personal name. email is the mailbox they wrote. phone is the telephone number they wrote. '
-    'preferred_contact is the channel they named, such as WhatsApp, Telegram, Instagram, or phone. '
+    'preferred_contact is the channel they named, such as WhatsApp, Instagram, or phone. '
     'contact_value is the handle, number, or phrase they gave for how to reach them, copied from the message. '
     'A convenient time they mention belongs in contact_value only when they gave no separate handle.'
 )

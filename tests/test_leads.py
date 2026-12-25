@@ -50,6 +50,22 @@ def test_board_lists_company_and_contact_newest_first_for_every_stage(client, se
         assert {row[0] for row in db.execute('SELECT stage FROM people WHERE id IN (?,?)', (old, new))} == {'in_progress'}
 
 
+def test_board_popover_shows_where_the_lead_came_from(client, settings):
+    """2026-12 cabinet redesign: board._card still computes source_label
+    (Parser / Added manually / Website chat / Found by search) but
+    columns.html stopped rendering it -- a lead's popover showed no source
+    at all. add_lead's own source_url counts as 'Found by search'."""
+    signup(client)
+    bid = business(settings)['id']
+    add_lead(settings, bid, company='Search Co', stage='in_progress', minutes=1)
+    add_lead(settings, bid, company='Chat Co', stage='in_progress', minutes=2)
+    with connect(settings.db_path) as db:
+        db.execute("UPDATE people SET source_url='website-chat' WHERE company='Chat Co'")
+    tab = column(client.get('/app').text, 'In progress')
+    assert 'Website chat' in tab
+    assert 'Found by search' in tab
+
+
 def test_board_falls_back_to_domain_then_email(client, settings):
     signup(client)
     bid = business(settings)['id']

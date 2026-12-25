@@ -176,7 +176,7 @@ FIXED_REPLIES = {
 CALENDAR_HOLD = 'Let me check my calendar and get back to you with a time.'
 BOTH_ASK = (
     "I can hold a time once I know how to reach you. "
-    "An email, a phone number, WhatsApp, Telegram — any one of those is enough."
+    "An email, a phone number or WhatsApp — any one of those is enough."
 )
 
 

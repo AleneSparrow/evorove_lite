@@ -433,7 +433,7 @@ def test_widget_asks_for_email_before_it_offers_a_time(client, settings, monkeyp
     asked = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
     body = asked.json()['messages'][-1]['body']
     assert 'email' in body.lower()
-    assert any(word in body.lower() for word in ('whatsapp', 'fastest', 'telegram', 'phone'))
+    assert any(word in body.lower() for word in ('whatsapp', 'fastest', 'phone'))
     assert '/book/' not in body
     assert 'Calendar disconnected' not in body
     person = people_for(settings)[0]
@@ -504,7 +504,7 @@ def test_whatsapp_without_an_email_still_books(client, settings, monkeypatch):
     asked = post_chat(client, key, 'Can we schedule a call?', visitor=opened.json()['visitor'])
     question = asked.json()['messages'][-1]['body']
     assert 'email' in question.lower()
-    assert any(word in question.lower() for word in ('whatsapp', 'fastest', 'telegram'))
+    assert any(word in question.lower() for word in ('whatsapp', 'fastest'))
     assert '/book/' not in question
     assert 'Calendar disconnected' not in question
     reached = post_chat(client, key, 'WhatsApp +1 305 555 0100', visitor=opened.json()['visitor'])
