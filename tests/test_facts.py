@@ -70,6 +70,23 @@ def test_extract_marks_an_unreadable_file_failed_without_calling_the_model(setti
     assert row['status'] == 'failed' and row['error']
 
 
+def test_extract_marks_failed_instead_of_crashing_when_the_model_is_unavailable(settings):
+    # A readable file whose extraction call hits ProviderKeyError (no platform
+    # key, invalid, or out of credit) must degrade the same way an unreadable
+    # file does, not propagate and 500 the upload request.
+    from app.keys import ProviderKeyError
+    make_business(settings)
+    material_id, _ = facts.add_file(settings, 'biz-1', 'terms.txt', 'text/plain', b'We carry $2M insurance.')
+
+    def unavailable(*a, **k):
+        raise ProviderKeyError('missing')
+
+    assert facts.extract(settings, 'biz-1', material_id, llm=unavailable) == []
+    with connect(settings.db_path) as db:
+        row = dict(db.execute('SELECT * FROM materials WHERE id=?', (material_id,)).fetchone())
+    assert row['status'] == 'failed' and row['error']
+
+
 def test_owner_can_edit_and_delete_a_fact(settings):
     make_business(settings)
     material_id, _ = facts.add_file(settings, 'biz-1', 'terms.txt', 'text/plain', b'Guaranteed for 90 days.')

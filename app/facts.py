@@ -140,9 +140,16 @@ def extract(settings, business_id, material_id, *, llm=None):
                        ('Nothing readable was found here -- add its facts by hand below.', material_id))
         return []
     from . import outreach
-    answer = (llm or llm_api.ask)(
-        outreach.prompt('facts_extract.md'), text[:20000],
-        schema=FACTS_SCHEMA, purpose='facts_extract', business_id=business_id)
+    from .keys import ProviderKeyError
+    try:
+        answer = (llm or llm_api.ask)(
+            outreach.prompt('facts_extract.md'), text[:20000],
+            schema=FACTS_SCHEMA, purpose='facts_extract', business_id=business_id)
+    except ProviderKeyError:
+        with connect(settings.db_path) as db:
+            db.execute("UPDATE materials SET status='failed', error=? WHERE id=?",
+                       ('Could not read this file just now -- add its facts by hand below.', material_id))
+        return []
     rows = answer.get('facts') if isinstance(answer, dict) else None
     saved = []
     with connect(settings.db_path) as db:
